@@ -116,6 +116,7 @@ const CARD_GAME_ACTIONS = {
     start: (room, id) => room.begin(id),
     track: (room, id, m) => room.setTrack(id, m.track),
     bots: (room, id, m) => room.setBots(id, m.on),
+    speed: (room, id, m) => room.setSpeed(id, m.on),
     move: (room, id, m) => room.move(id, m),
     use: (room, id) => room.use(id),
     swap: (room, id) => room.swap(id),

@@ -116,6 +116,7 @@ const CARD_GAME_MESSAGES = {
     ...CARD_COMMON,
     track: (m) => (str(m.track, LIMITS.id) ? null : 'track'),
     bots: (m) => (typeof m.on === 'boolean' ? null : 'on'),
+    speed: (m) => (typeof m.on === 'boolean' ? null : 'on'),
     move: (m) => ([m.x, m.z, m.a, m.v, m.slip].every((v) => Number.isFinite(v) && Math.abs(v) < 10000)
       && Number.isInteger(m.flags) && m.flags >= 0 && m.flags < 16 && Number.isInteger(m.fix)
       && (m.t === undefined || Number.isFinite(m.t))

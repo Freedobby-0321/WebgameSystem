@@ -13,6 +13,7 @@
  *
  * [규칙]
  *   - 3바퀴를 먼저 도는 사람이 이긴다. 사람이 4명보다 적으면 컴퓨터 카트가 자리를 채운다(끌 수 있다).
+ *   - 스피드전을 켜면 아이템 상자가 없고, 드리프트 게이지로 얻는 부스터만 쓴다. 컴퓨터 카트는 가끔 스스로 부스터를 낸다.
  *   - 첫 사람이 완주하면 나머지는 30초 안에 들어와야 한다. 사람이 모두 들어왔으면 컴퓨터 카트를 10초까지 기다린다.
  *   - 보스 키로 화면을 가린 선수가 있으면 경주가 멈추고(한 경주에 합쳐서 3분까지), 돌아오면 3초를 세고 다시 달린다.
  *   - 연결이 끊긴 사람이 유예(기본 30초) 안에 돌아오지 않으면 경주에서 빠진다.
@@ -83,6 +84,7 @@ function createKartRoom(options) {
   let phase = 'lobby'; // lobby | playing | result
   let trackId = 'meadow';
   let botsOn = true;
+  let speedOn = false; // 스피드전(아이템 없음)
   let karts = [];
   let raceNo = 0;
   let clock = 0;
@@ -123,7 +125,7 @@ function createKartRoom(options) {
       s, lat, budget: 1, movedAt: 0, sentAt: 0, bumpAt: -1000, push: 0, dodge: 0, fix: 0, hits: 0, items: [], itemAt: 0, nitroAt: -NITRO_MS,
       shieldUntil: 0, spinUntil: 0, immuneUntil: 0, boostUntil: 0,
       lap: 0, lapAt: 0, bestLap: null, finishedAt: null, left: false,
-      skill: bot ? BOT_SKILL[slot % BOT_SKILL.length] + random() * 1.2 : 0, aim: lat, aimUntil: 0,
+      skill: bot ? BOT_SKILL[slot % BOT_SKILL.length] + random() * 1.2 : 0, aim: lat, aimUntil: 0, surgeAt: 0,
     };
   }
 
@@ -225,7 +227,7 @@ function createKartRoom(options) {
       const t = square ? Math.max(0, Math.min(1, ((x - x0) * dx + (z - z0) * dz) / square)) : 0;
       return Math.hypot(x0 + dx * t - x, z0 + dz * t - z);
     };
-    if (kart.items.length < SLOTS) {
+    if (!speedOn && kart.items.length < SLOTS) {
       const index = track().boxes.findIndex(([x, z], i) => boxes[i] <= clock && away(x, z) < PICK_RADIUS);
       if (index >= 0) {
         boxes[index] = clock + BOX_RESPAWN_MS;
@@ -372,6 +374,11 @@ function createKartRoom(options) {
     const pose = poseAt(track(), kart.s, kart.lat);
     kart.x = pose.x; kart.z = pose.z;
     kart.a = pose.a - (dt ? Math.atan2(kart.drift / dt, Math.max(8, kart.v)) : 0);
+    // 스피드전의 컴퓨터 카트는 드리프트 게이지 대신 가끔 부스터를 낸다(사람의 게이지 부스터에 맞춰).
+    if (speedOn && clock >= kart.surgeAt && clock >= kart.spinUntil && kart.finishedAt === null) {
+      kart.boostUntil = clock + 1600;
+      kart.surgeAt = clock + 8000 + random() * 6000;
+    }
     kart.flags = clock < kart.boostUntil ? 1 : 0;
     kart.sentAt = clock;
     if (kart.boostUntil < clock + 900 && track().pads.some((p) => Math.abs(p.lat - kart.lat) < PAD_RADIUS && Math.abs(gap(track(), p.s, kart.s)) < 2)) kart.boostUntil = clock + 900;
@@ -450,7 +457,7 @@ function createKartRoom(options) {
       k: karts.map((k) => [round(k.x), round(k.z), round(k.a, 1000), round(k.v, 10), round(k.slip),
         k.flags | (clock < k.shieldUntil ? 4 : 0) | (clock < k.spinUntil ? 8 : 0),
         Math.max(0, Math.min(LAPS, k.lap)), order.indexOf(k) + 1, k.items, k.fix, k.hits, k.bestLap === null ? null : Math.round(k.bestLap), Math.max(0, Math.round(clock - k.sentAt))]),
-      gone: boxes.reduce((list, until, i) => { if (until > clock) list.push(i); return list; }, []),
+      gone: boxes.reduce((list, until, i) => { if (speedOn || until > clock) list.push(i); return list; }, []),
       b: bananas.map((b) => [b.id, b.x, b.z]),
       m: missiles.map((m) => { const p = poseAt(track(), m.s, m.lat); return [m.id, round(p.x), round(p.z), round(p.a, 1000), kartIndex(m.target)]; }),
       w: bombs.map((w) => { const p = poseAt(track(), w.s, w.lat); return [w.id, round(p.x), round(p.z), Math.round(w.landAt - clock), kartIndex(w.by), kartIndex(w.target)]; }),
@@ -494,7 +501,7 @@ function createKartRoom(options) {
     for (const drop of dropTimers.values()) clearTimeout(drop);
     dropTimers.clear();
     players.length = 0; history.length = 0; karts = []; boxes = []; bananas = []; missiles = []; bombs = []; events = [];
-    phase = 'lobby'; trackId = 'meadow'; botsOn = true; paused = false; hold = 0; clock = 0; closeAt = null; result = null;
+    phase = 'lobby'; trackId = 'meadow'; botsOn = true; speedOn = false; paused = false; hold = 0; clock = 0; closeAt = null; result = null;
   }
 
   /** 아직 아무도 안 고른 캐릭터(모두 쓰는 중이면 무작위). */
@@ -611,6 +618,13 @@ function createKartRoom(options) {
     return null;
   }
 
+  function setSpeed(id, on) {
+    if (phase === 'playing') return '경주 중에는 바꿀 수 없습니다.';
+    speedOn = on === true;
+    changed();
+    return null;
+  }
+
   const readyPlayers = () => players.filter((p) => p.connected && p.ready);
 
   function begin(id) {
@@ -626,12 +640,13 @@ function createKartRoom(options) {
     const bots = botsOn ? BOT_NAMES.slice(0, Math.max(0, FILL_TO - humans.length)).map((nickname, i) => { const look = freeLook(looks); looks.push(look); return { id: `bot-${i}`, nickname, look }; }) : [];
     raceNo += 1;
     karts = [...bots, ...humans].map((owner, slot) => makeKart(owner, slot, slot < bots.length));
+    if (speedOn) for (const k of karts) if (k.bot) k.surgeAt = 5000 + random() * 5000; // 출발하자마자 내지 않는다
     clock = 0; hold = COUNTDOWN_MS; paused = false; pauseUsed = 0; closeAt = null; result = null;
     boxes = track().boxes.map(() => 0); bananas = []; missiles = []; bombs = []; events = [];
     phase = 'playing';
     for (const p of players) p.ready = false;
-    note(`${track().name}에서 ${going.length}명이 출발합니다. (${going.map((p) => p.nickname).join(', ')})`);
-    act(starter.nickname, `경주 시작 (${track().name}, ${going.length}명: ${going.map((p) => p.nickname).join(', ')}${bots.length ? `, 컴퓨터 ${bots.length}대` : ''})`);
+    note(`${track().name}${speedOn ? ' 스피드전' : ''}에서 ${going.length}명이 출발합니다. (${going.map((p) => p.nickname).join(', ')})`);
+    act(starter.nickname, `경주 시작 (${track().name}${speedOn ? ' 스피드전' : ''}, ${going.length}명: ${going.map((p) => p.nickname).join(', ')}${bots.length ? `, 컴퓨터 ${bots.length}대` : ''})`);
     startTimer();
     syncPause();
     changed();
@@ -708,6 +723,7 @@ function createKartRoom(options) {
       tracks: Object.values(TRACKS).map((x) => ({ id: x.id, name: x.name, level: x.level, map: x.points.filter((_, i) => i % 4 === 0).map((p) => p.map(Math.round)) })),
       track: { points: t.points, boxes: t.boxes, pads: t.pads.map((p) => [p.x, p.z, p.a]), padRadius: PAD_RADIUS, half: HALF, shoulder: SHOULDER },
       bots: botsOn,
+      speed: speedOn,
       karts: karts.map((k) => ({ id: k.id, nickname: k.nickname, bot: k.bot, look: k.look, left: k.left, finished: k.finishedAt })),
       now: phase === 'lobby' ? null : { ...snapshot(), e: [] },
       minPlayers: MIN_PLAYERS,
@@ -730,7 +746,7 @@ function createKartRoom(options) {
   }
 
   return {
-    join, disconnect, leave, setCovered, setReady, setTrack, setLook, setBots, begin, move, use, swap, nitro, rosterList, stateFor, dispose,
+    join, disconnect, leave, setCovered, setReady, setTrack, setLook, setBots, setSpeed, begin, move, use, swap, nitro, rosterList, stateFor, dispose,
     _debug: () => ({ players, karts, phase, clock, hold, paused, closeAt, bananas, missiles, bombs, boxes, tick, fire, track: track() }), // 테스트용
     status: () => ({ phase, playerCount: players.filter((p) => p.connected).length }),
   };

@@ -52,6 +52,8 @@ function spy() {
     document.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, bubbles: true, cancelable: true }));
   };
   setInterval(() => {
+    const stage = document.getElementById('stage');
+    if (stage && stage.classList.contains('final-lap')) seen.finalLap = seen.finalLap || (seen.tick && seen.tick.k.map((row) => row[6]));
     if (!window.autopilot || !seen.state || seen.state.phase !== 'playing') return;
     key('ArrowUp', true);
     const { move } = seen;
@@ -110,6 +112,20 @@ async function enter(browser, nickname, options, init) {
     }
     check('트랙을 고르면 버튼과 위쪽 이름이 바뀐다', (await page.textContent('#track-name')) === '초원 서킷');
 
+    check('효과는 PC에서 높음으로 시작한다', (await page.textContent('#effects')) === '효과 높음');
+    await page.click('#effects');
+    check('효과를 낮출 수 있다', (await page.textContent('#effects')) === '효과 낮음' && (await page.evaluate(() => localStorage.getItem('kart-effects'))) === 'low');
+    await page.click('#effects');
+    check('효과를 다시 높일 수 있다', (await page.textContent('#effects')) === '효과 높음');
+    await wait(600);
+    // 화면 없는 브라우저는 그래픽 카드 없이 그려 높음이 느리다. 경주는 낮음으로 본다(카운트다운 시간을 맞춰야 한다).
+    await page.click('#effects');
+    await page.click('#mode-speed');
+    await page.waitForFunction(() => window.seen.state.speed === true);
+    check('스피드전을 고를 수 있다', /스피드전/.test(await page.textContent('#phase')));
+    await page.click('#mode-speed');
+    await page.waitForFunction(() => window.seen.state.speed === false);
+
     await page.click('[data-look="4"]');
     await page.waitForSelector('[data-look="4"][aria-pressed=true]');
     check('캐릭터를 고를 수 있다', await page.evaluate(() => window.seen.state.players[0].look === 4));
@@ -150,6 +166,7 @@ async function enter(browser, nickname, options, init) {
     await wait(500);
     check('결과표가 뜬다', (await page.locator('#result tr').count()) === 5);
     check('그림에 깨지는 글자(이모지)를 쓰지 않는다', !(await page.evaluate(() => /\p{Extended_Pictographic}/u.test(document.body.innerText))));
+    check('마지막 바퀴에 들어서면 연출이 나온다', await page.evaluate(() => !!window.seen.finalLap));
     check('드리프트로 게이지를 채워 부스터를 얻는다', await page.evaluate(() => window.seen.nitros > 0));
     await shot(page, 'result');
 
