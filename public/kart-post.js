@@ -1,5 +1,5 @@
 /**
- * 장면을 다 그린 뒤의 화면 처리: 빛 번짐 · 색 보정 · 가장자리 어둡게 · 부스터 방사 흐림.
+ * 장면을 다 그린 뒤의 화면 처리: 빛 번짐 · 색 보정 · 가장자리 어둡게.
  * "효과 낮음"에서는 빛 번짐과 계단 현상 줄이기를 끄고 색 보정만 한다(색은 두 설정이 같아 보인다).
  */
 import * as THREE from './three.module.min.js';
@@ -25,22 +25,17 @@ export function makePost(renderer) {
       for (int i=1;i<5;i++) { vec2 o = by * float(i) * 1.4; c += (texture2D(map,u+o).rgb + texture2D(map,u-o).rgb) * w[i]; }
       gl_FragColor = vec4(c, 1.0); }`, { map: { value: null }, by: { value: new THREE.Vector2() } });
   const last = pass(`
-    uniform sampler2D map, g0, g1, g2; uniform float strength, rush, sat; uniform vec3 gain; varying vec2 u;
+    uniform sampler2D map, g0, g1, g2; uniform float strength, sat; uniform vec3 gain; varying vec2 u;
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
     void main(){
       vec2 d = u - vec2(0.5, 0.54);
       vec3 c = texture2D(map,u).rgb;
-      if (rush > 0.01) {   // 가운데(내 카트)는 또렷하게 두고 가장자리만 끌린다
-        float k = smoothstep(0.24, 0.66, length(d)) * rush; vec3 s = vec3(0.0);
-        for (int i=0;i<8;i++) s += texture2D(map, u - d * float(i) * 0.006 * k).rgb;
-        c = s / 8.0;
-      }
       if (strength > 0.0) c += (texture2D(g0,u).rgb*0.55 + texture2D(g1,u).rgb*0.75 + texture2D(g2,u).rgb*0.9) * strength;
       c = aces(c * gain);
       c = mix(vec3(dot(c, vec3(0.2126,0.7152,0.0722))), c, sat);
       c *= 1.0 - dot(d,d) * 0.45;
       gl_FragColor = vec4(pow(max(c, 0.0), vec3(1.0/2.2)), 1.0);
-    }`, { map: { value: null }, g0: { value: null }, g1: { value: null }, g2: { value: null }, strength: { value: 0 }, rush: { value: 0 }, sat: { value: 1.15 }, gain: { value: new THREE.Vector3(1, 1, 1) } });
+    }`, { map: { value: null }, g0: { value: null }, g1: { value: null }, g2: { value: null }, strength: { value: 0 }, sat: { value: 1.15 }, gain: { value: new THREE.Vector3(1, 1, 1) } });
   const draw = (material, to) => { quad.material = material; renderer.setRenderTarget(to); renderer.render(stage, flat); };
   const size = new THREE.Vector2();
   let sized = '';
@@ -59,7 +54,7 @@ export function makePost(renderer) {
       const samples = on ? 2 : 0;
       if (main.samples !== samples) { main.samples = samples; main.dispose(); sized = ''; }
     },
-    render(scene, camera, rush) {
+    render(scene, camera) {
       renderer.getDrawingBufferSize(size);
       if (sized !== size.x + 'x' + size.y) {
         sized = size.x + 'x' + size.y;
@@ -79,7 +74,6 @@ export function makePost(renderer) {
         });
       }
       last.uniforms.strength.value = high ? bloom : 0;
-      last.uniforms.rush.value = high ? rush : 0;
       last.uniforms.map.value = main.texture;
       draw(last, null);
     },
