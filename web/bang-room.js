@@ -4,7 +4,8 @@
  * 뱅!(3~7명). 돈이나 칩은 걸지 않는다. 덱·남의 손패·숨긴 역할은 서버만 안다.
  * 카드와 캐릭터 목록은 web/bang-cards.js.
  *
- * [4~7명] 원작 기본판 규칙 그대로다. 보안관만 역할을 공개하고 생명력이 1 많으며 감옥에 갇히지 않는다.
+ * [4~7명] 원작 기본판 규칙을 따른다. 보안관만 역할을 공개하고 생명력이 1 많으며 감옥에 갇히지 않는다.
+ *   다른 점 하나: 술통(주르도네 포함) 판정에 성공하면 슬랩 더 킬러의 뱅!도 바로 피한다(원작은 빗나감! 1장으로만 친다).
  *
  * [3명]
  *   - 역할 4장(보안관, 무법자 2, 배신자) 중 3장을 나눠 갖고 1장은 남는다. 모두 숨긴 채 시작하고 첫 순서는 무작위다.
@@ -15,7 +16,8 @@
  *   - 공개 후 보안관 + 무법자 + 배신자: 보안관에게 혜택이 없다. 보안관이 가장 먼저 죽으면 승자 없이 끝나고,
  *     1대1에서 죽으면 남은 사람이 이긴다.
  *
- * [서버가 알아서 하는 것] 술통·럭키 듀크·블랙 잭 판정, 죽을 피해를 받을 때 맥주(와 시드 케첨의 회복).
+ * [직접 하는 것] 술통·주르도네·감옥·다이너마이트 판정은 그 사람이 덱을 눌러 펼친다.
+ * [서버가 알아서 하는 것] 럭키 듀크(2장 중 유리한 것)·블랙 잭 판정, 죽을 피해를 받을 때 맥주(와 시드 케첨의 회복).
  * [시간] 내 차례 90초(조작할 때마다 다시), 대응 30초. 넘기면 서버가 대신 진행한다.
  */
 
@@ -526,18 +528,25 @@ function createBangRoom(options) {
     resume();
   }
 
-  /** 총을 맞는 사람의 방어: 술통·주르도네 판정(그 사람이 직접 뽑는다) → 남은 장수만큼 대응을 묻는다. */
+  /** 총을 맞는 사람의 방어: 술통·주르도네 판정(그 사람이 직접 뽑는다, 성공하면 바로 피한다) → 실패하면 대응을 묻는다. */
   function defend(attack, target, need, stage) {
     if (stage < 1 && equipped(target, 'barrel')) {
-      askFlip(target, '술통', isHeart, (ok) => defend(attack, target, ok ? need - 1 : need, 1), { attack });
+      askFlip(target, '술통', isHeart, (ok) => defend(attack, target, ok ? 0 : need, 1), { attack });
       return;
     }
     if (stage < 2 && need > 0 && target.character === 'jourdonnais') {
-      askFlip(target, '주르도네', isHeart, (ok) => defend(attack, target, ok ? need - 1 : need, 2), { attack });
+      askFlip(target, '주르도네', isHeart, (ok) => defend(attack, target, ok ? 0 : need, 2), { attack });
       return;
     }
     if (need <= 0) { note(`${target.nickname}님이 총알을 피했습니다.`); nextTarget(attack); return; }
     pending = { kind: 'respond', playerId: target.id, type: attack.type, sourceId: attack.sourceId, need, queue: attack.queue };
+  }
+
+  /** 지금 낼 수 있는 대응 카드. 필요한 장수를 못 채우면 내 봤자 사라지기만 하므로 하나도 낼 수 없다. */
+  function answers(seat, p) {
+    const wantsMissed = p.type === 'bang' || p.type === 'gatling';
+    const cards = seat.hand.filter((c) => (wantsMissed ? actsAsMissed(seat, c) : actsAsBang(seat, c)));
+    return cards.length >= p.need ? cards : [];
   }
 
   /** cardId가 null이면 맞는다. */
@@ -548,6 +557,7 @@ function createBangRoom(options) {
     if (cardId !== null) {
       const card = seat.hand.find((c) => c.id === cardId);
       if (!card || !(wantsMissed ? actsAsMissed(seat, card) : actsAsBang(seat, card))) return `${wantsMissed ? '빗나감!' : '뱅!'} 카드를 골라 주세요.`;
+      if (!answers(seat, p).length) return `빗나감! ${p.need}장이 있어야 피할 수 있습니다.`;
       discard.push(takeFromHand(seat, cardId));
       note(`${seat.nickname}님이 ${cardLabel(card)}를 냈습니다.`);
       if (p.type === 'duel') {
@@ -907,6 +917,7 @@ function createBangRoom(options) {
       : null;
     round = 1;
     result = null;
+    lastFlip = null; // 지난 판의 판정이 새 판에 다시 뜨지 않게
     phase = 'playing';
     for (const p of players) p.ready = false;
     history.length = 0;
@@ -931,7 +942,7 @@ function createBangRoom(options) {
       const wantsMissed = pending.type === 'bang' || pending.type === 'gatling';
       return {
         kind: 'respond', type: pending.type, need: pending.need, wants: wantsMissed ? '빗나감!' : '뱅!',
-        cards: seat.hand.filter((c) => (wantsMissed ? actsAsMissed(seat, c) : actsAsBang(seat, c))).map((c) => c.id),
+        cards: answers(seat, pending).map((c) => c.id),
       };
     }
     if (pending.kind === 'store') return { kind: 'store', cards: pending.cards.map(cardView) };

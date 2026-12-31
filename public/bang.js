@@ -121,7 +121,7 @@
       var source = nameOf(state.waiting.sourceId);
       var what = { bang: '뱅!을 쐈습니다', gatling: '기관총을 쐈습니다', indians: '인디언!을 불렀습니다', duel: '결투 중입니다' }[choice.type];
       return '<p><strong>' + escapeHtml(source) + '</strong>님이 ' + what + '. ' + choice.wants + ' 카드' + (choice.need > 1 ? ' ' + choice.need + '장' : '') + '을 내거나 맞으세요.'
-        + (choice.cards.length ? '' : ' <em>낼 카드가 없습니다.</em>') + '</p>';
+        + (choice.cards.length ? '' : ' <em>' + (choice.need > 1 ? '빗나감!이 모자라 낼 수 없습니다.' : '낼 카드가 없습니다.') + '</em>') + '</p>';
     }
     if (choice && choice.kind === 'flip') {
       return '<p><strong>' + escapeHtml(choice.what) + '</strong> 판정: 덱을 눌러 카드를 ' + (choice.count > 1 ? '직접 2장 ' : '직접 ') + '뽑으세요.'
@@ -189,7 +189,7 @@
     var card = picked ? handCard(picked) : null;
     var label = '카드를 고르세요';
     var enabled = false;
-    if (responding) { label = card ? card.name + ' 내기' : choice.wants + ' 카드를 고르세요'; enabled = !!card; }
+    if (responding) { label = card ? card.name + ' 내기' : choice.cards.length ? choice.wants + ' 카드를 고르세요' : '낼 수 없습니다'; enabled = !!card; }
     else if (choice && choice.kind === 'flip') label = '위의 덱을 눌러 판정하세요';
     else if (choice) label = '위에서 골라 주세요';
     else if (!you.myTurn) label = '내 차례를 기다리는 중';

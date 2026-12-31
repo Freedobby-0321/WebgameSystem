@@ -88,23 +88,27 @@ console.log('\n=== 덱과 시작 ===');
   check('뱅 25 · 빗나감 12 · 맥주 6', count('bang') === 25 && count('missed') === 12 && count('beer') === 6);
 }
 {
-  const two = createBangRoom();
-  const a = two.join({ nickname: 'a' }).playerId;
-  const b = two.join({ nickname: 'b' }).playerId;
-  two.setReady(a, true); two.setReady(b, true);
-  check('두 명도 시작할 수 있다', two.begin(a) === null);
+  // 첫 차례가 키트 칼슨·제시 존스면 뽑기 선택이 먼저라, 바로 쏠 수 있는 판을 고른다.
+  let two, a, b, started;
+  for (let seed = 1; !two || two._debug().pending; seed += 1) {
+    if (two) two.dispose();
+    two = createBangRoom({ random: seeded(seed * 7919) });
+    a = two.join({ nickname: 'a' }).playerId;
+    b = two.join({ nickname: 'b' }).playerId;
+    two.setReady(a, true); two.setReady(b, true);
+    started = two.begin(a);
+  }
+  check('두 명도 시작할 수 있다', started === null);
   const d = two._debug();
   check('2명: 역할 없이 결투자만 있고 보안관이 없다', d.seats.every((s) => s.role === 'duelist') && d.lawmanId === null);
   check('2명: 모두 능력 카드를 받고 상대에게 보인다', two.stateFor(b).seats.every((s) => s.character && s.roleName === '결투자'));
-  d.seats[1].hp = 1;
-  d.seats[1].hand = []; d.seats[0].hand = [card('bang')];
-  const cur = d.seats[d.turn].id === a ? 0 : 1;
-  if (cur === 1) { d.seats[0].hp = 1; d.seats[1].hand = [card('bang')]; }
+  const cur = d.turn; // 자리는 섞이므로 참가 순서가 아니라 차례인 자리를 쓴다
   const tgt = 1 - cur;
   d.seats[tgt].hp = 1; d.seats[tgt].hand = []; d.seats[tgt].equip = []; d.seats[tgt].character = 'willy';
+  d.seats[cur].hand = [card('bang')];
   d.seats[cur].equip = [];
   two.play(d.seats[cur].id, d.seats[cur].hand[0].id, d.seats[tgt].id);
-  two.respond && two.respond(d.seats[tgt].id, null);
+  two.respond(d.seats[tgt].id, null);
   check('2명: 상대를 쓰러뜨리면 그 사람이 이긴다', two._debug().phase === 'result' && two._debug().result.winners[0] === d.seats[cur].nickname, JSON.stringify(two._debug().result));
   two.dispose();
 }
@@ -434,6 +438,35 @@ console.log('\n=== 카드 ===');
   t.room.dispose();
 }
 
+for (const [what, setup] of [['술통', (s) => s.equip.push(card('barrel'))], ['주르도네', (s) => { s.character = 'jourdonnais'; }]]) {
+  const t = table(4, ['sheriff', 'outlaw', 'renegade', 'outlaw']);
+  t.seats[0].character = 'slab';
+  setup(t.seats[1]);
+  stack(t, card('beer', 'H'));
+  const bang = card('bang');
+  t.seats[0].hand.push(bang);
+  t.room.play(t.ids[0], bang.id, t.ids[1]);
+  flip_(t);
+  check(`${what} 판정에 성공하면 슬랩 더 킬러의 뱅!도 바로 피한다`, !t.room._debug().pending && t.seats[1].hp === 4);
+  t.room.dispose();
+}
+{
+  const t = table(4, ['sheriff', 'outlaw', 'renegade', 'outlaw']);
+  t.seats[0].character = 'slab';
+  t.seats[1].equip.push(card('barrel'));
+  stack(t, card('beer', 'C'));
+  const bang = card('bang');
+  const only = card('missed');
+  t.seats[0].hand.push(bang);
+  t.seats[1].hand.push(only);
+  t.room.play(t.ids[0], bang.id, t.ids[1]);
+  flip_(t);
+  const choice = t.room.stateFor(t.ids[1]).you.choice;
+  check('슬랩 더 킬러: 빗나감!이 1장뿐이면 낼 수 있는 카드가 없다', choice.need === 2 && choice.cards.length === 0);
+  check('억지로 내도 거절되고 카드는 남는다', typeof t.room.respond(t.ids[1], only.id) === 'string' && t.seats[1].hand.includes(only));
+  t.room.dispose();
+}
+
 console.log('\n=== 4명 이상: 승패 ===');
 {
   const t = table(4, ['sheriff', 'outlaw', 'renegade', 'outlaw']);
@@ -501,6 +534,22 @@ console.log('\n=== 캐릭터 ===');
 }
 
 console.log('\n=== 정보 숨기기·나가기·시간 ===');
+{
+  const t = table(4, ['sheriff', 'outlaw', 'renegade', 'outlaw']);
+  t.seats[1].equip.push(card('barrel'));
+  stack(t, card('beer', 'H'));
+  const bang = card('bang');
+  t.seats[0].hand.push(bang);
+  t.room.play(t.ids[0], bang.id, t.ids[1]);
+  flip_(t);
+  for (const i of [1, 3, 2]) t.room.leave(t.ids[i]); // 보안관만 남아 판이 끝난다
+  const late = t.room.join({ nickname: '새 사람' }).playerId;
+  t.room.setReady(late, true);
+  t.room.setReady(t.ids[0], true);
+  t.room.begin(t.ids[0]);
+  check('지난 판의 판정은 새 판에 남지 않는다', phaseOf(t) === 'playing' && t.room.stateFor(late).flip === null);
+  t.room.dispose();
+}
 {
   const t = table(4, ['sheriff', 'outlaw', 'renegade', 'outlaw']);
   const secret = card('beer');
