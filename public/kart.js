@@ -9,7 +9,7 @@
  */
 import * as THREE from './three.module.min.js';
 import * as FX from './kart-fx.js?v=1';
-import { makePost } from './kart-post.js?v=1';
+import { makePost } from './kart-post.js?v=2';
 import * as SCENERY from './kart-scenery.js?v=1';
 import { BOOST_TOP, ITEM_BOOST, START_BOOST, clamp, turnTo, startWindow, createDriver, makeSegments, locate, boost, useSnap, drive, collide, shove } from './kart-drive.js?v=2';
 
@@ -715,8 +715,6 @@ function makeKart(look, label) {
     const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false });
     own.push(material);
     for (const side of [-1, 1]) {
-      material.blending = THREE.AdditiveBlending;
-      material.opacity = 0.6;
       const flame = part(body, GEO.cone, material, [wide, long, wide], [side * 0.38, 0.72, -1.9 - long / 2]);
       flame.rotation.x = -Math.PI / 2;
       flame.visible = false;
@@ -805,8 +803,8 @@ function dress(view, row, now, boosting, dt) {
     view.tag.scale.set(4 * k, 0.75 * k, 1);
   }
   const sliding = Math.abs(view.slip) > 0.2 && view.v > 9 && view.trap <= 0;
-  if (view.root.visible && camera.position.distanceTo(view.root.position) < 90) trail(view, boosting, sliding, dt);
   if (!sliding) { view.mark = null; return; }
+  if (view.root.visible && camera.position.distanceTo(view.root.position) < 90) trail(view, dt);
   skid(view);
 }
 
@@ -867,26 +865,17 @@ function puff(x, y, z, color, size, life, spread = 1) {
   if (reduced) return;
   smoke.emit({ x, y, z, color, size: size * 2, life, alpha: 0.42, grow: 1, vx: (Math.random() - 0.5) * 3 * spread, vz: (Math.random() - 0.5) * 3 * spread, vy: Math.random() * 2 * spread });
 }
-/** 드리프트 연기·불꽃과 부스터 화염. */
-function trail(view, boosting, sliding, dt) {
-  if (reduced || !(boosting || sliding)) return;
+/** 드리프트 연기·불꽃. */
+function trail(view, dt) {
+  if (reduced) return;
   const a = view.a + view.slip;
   const y = heightAt(view.x, view.z);
   const at = (back, side, up) => ({ x: view.x - Math.sin(a) * back + Math.cos(a) * side, z: view.z - Math.cos(a) * back - Math.sin(a) * side, y: y + up });
   const flow = (speed, jitter) => ({ vx: Math.sin(a) * speed + (Math.random() - 0.5) * jitter, vz: Math.cos(a) * speed + (Math.random() - 0.5) * jitter });
   const many = (rate) => Math.floor(rate * dt * (effects ? 1 : 0.4) + Math.random());
   for (const side of [-1, 1]) {
-    if (sliding) {
-      for (let i = many(38); i > 0; i -= 1) smoke.emit({ ...at(0.85 + Math.random() * 0.5, side * 0.72, 0.25), ...flow(view.v * 0.35, 2), vy: 0.7 + Math.random(), color: Math.random() < 0.5 ? 0xf4f6fb : 0xcfd6e2, size: 0.55, grow: 3.2, alpha: 0.42, life: 0.55 + Math.random() * 0.4, drag: 1.6 });
-      for (let i = many(70); i > 0; i -= 1) glow.emit({ ...at(0.8, side * 0.78, 0.2), ...flow(view.v * 0.55, 7), vy: 1.5 + Math.random() * 3.5, gravity: 14, color: Math.random() < 0.6 ? 0xff9a1f : 0xffe27a, size: 0.14 + Math.random() * 0.16, life: 0.22 + Math.random() * 0.2 });
-    }
-    if (boosting) {
-      for (let i = many(90); i > 0; i -= 1) {
-        const hot = Math.random();
-        glow.emit({ ...at(1.35 + Math.random() * 0.4, side * 0.26, 0.6), ...flow(view.v * 0.75 - 3, 1.2), vy: (Math.random() - 0.3) * 0.8, color: hot < 0.3 ? 0xcfeaff : hot < 0.7 ? 0x2f8cff : 0x5a3bff, size: 0.34 + Math.random() * 0.3, grow: -0.4, alpha: 0.8, life: 0.1 + Math.random() * 0.14 });
-      }
-      if (Math.random() < dt * 30) glow.emit({ ...at(1.6, side * 0.3, 0.6), ...flow(view.v * 0.3, 6), vy: Math.random() * 3, gravity: 6, color: 0x8fe0ff, size: 0.14, life: 0.45 });
-    }
+    for (let i = many(38); i > 0; i -= 1) smoke.emit({ ...at(0.85 + Math.random() * 0.5, side * 0.72, 0.25), ...flow(view.v * 0.35, 2), vy: 0.7 + Math.random(), color: Math.random() < 0.5 ? 0xf4f6fb : 0xcfd6e2, size: 0.55, grow: 3.2, alpha: 0.42, life: 0.55 + Math.random() * 0.4, drag: 1.6 });
+    for (let i = many(70); i > 0; i -= 1) glow.emit({ ...at(0.8, side * 0.78, 0.2), ...flow(view.v * 0.55, 7), vy: 1.5 + Math.random() * 3.5, gravity: 14, color: Math.random() < 0.6 ? 0xff9a1f : 0xffe27a, size: 0.14 + Math.random() * 0.16, life: 0.22 + Math.random() * 0.2 });
   }
 }
 // 트랙마다 떠다니는 것: [초당 개수, 만드는 법]
@@ -1201,7 +1190,6 @@ let countShown = '';
 let hudAt = 0;
 let finalLap = 0;       // 마지막 바퀴 연출을 보여 준 경주 번호
 let finalTimer = null;
-let rush = 0;           // 부스터 방사 흐림(0~1)
 
 /** 마지막 바퀴에 들어서면 한 번: 큰 글자·팡파르·색종이, 그 뒤로 빠른 음악. */
 function enterFinalLap() {
@@ -1340,11 +1328,8 @@ function moveCamera(dt, now) {
     camera.position.x = eye.x; camera.position.z = eye.z;
     camera.position.y += (eye.y - camera.position.y) * Math.min(1, dt * 8);
     camera.lookAt(look);
-    fov = boosting && !reduced ? 80 : 61 + clamp(view.v, 0, 30) * 0.25;
-    if (!reduced) {
-      camera.rotateZ(clamp(view.slip, -1, 1) * 0.06);
-      if (boosting) { camera.position.x += (Math.random() - 0.5) * 0.05; camera.position.y += (Math.random() - 0.5) * 0.05; }
-    }
+    fov = boosting && !reduced ? 74 : 61 + clamp(view.v, 0, 30) * 0.25;
+    if (!reduced) camera.rotateZ(clamp(view.slip, -1, 1) * 0.06);
   }
   // 세로로 긴 폰 화면에서는 옆이 좁아 보이므로 시야를 넓힌다.
   if (camera.aspect < 1) fov += 10;
@@ -1445,9 +1430,7 @@ function frame(now) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
-  const flying = !reduced && state.phase === 'playing' && mineIndex >= 0 && views[mineIndex] && views[mineIndex].flames[0].visible;
-  rush += ((flying ? 1 : 0) - rush) * Math.min(1, dt * 6);
-  post.render(scene, camera, rush);
+  post.render(scene, camera);
 }
 
 // ───────────────────────────── 방 화면 ─────────────────────────────
