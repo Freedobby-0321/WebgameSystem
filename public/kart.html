@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="poker.css?v=5">
   <link rel="stylesheet" href="responsive-fixes.css?v=8">
   <link rel="stylesheet" href="common.css?v=1">
-  <link rel="stylesheet" href="kart.css?v=4">
+  <link rel="stylesheet" href="kart.css?v=5">
 </head>
 <body class="poker-page kart-page">
   <div id="app">
@@ -48,6 +48,7 @@
 
         <div id="snap" class="hidden">↑ 순간 부스터!</div>
         <div id="count" class="hidden" role="status"></div>
+        <div id="final" class="hidden" role="status"><b>FINAL LAP</b><span>마지막 바퀴!</span></div>
         <div id="banner" class="hidden" role="status"></div>
         <div id="alert" class="hidden" role="alert"><span id="alert-icon"></span><b id="alert-text"></b><em id="alert-tip"></em></div>
         <div id="feed" aria-live="polite"></div>
@@ -63,11 +64,11 @@
         <section id="lobby" class="lobby">
           <div class="lobby-part"><h2>트랙</h2><div id="tracks" role="group" aria-label="트랙 고르기"></div></div>
           <div class="lobby-part"><h2>캐릭터</h2><div id="looks" role="group" aria-label="캐릭터 고르기"></div>
-            <label class="bots"><input id="bots" type="checkbox"> 컴퓨터로 4대까지 채우기</label></div>
+            <div class="opts"><label class="bots"><input id="bots" type="checkbox"> 컴퓨터로 4대까지 채우기</label><label class="bots"><input id="mode-speed" type="checkbox"> 스피드전(아이템 없음)</label></div></div>
           <div class="lobby-go"><button id="ready" data-help="경주 참가 준비 상태를 설정하거나 취소합니다.">준비</button><button id="start" data-help="준비를 마친 참가자들과 경주를 시작합니다.">게임 시작</button></div>
         </section>
 
-        <div class="tools"><button id="help" type="button" data-help="조작 방법과 규칙을 봅니다.">조작법</button><button id="sound" type="button" aria-pressed="true" data-help="효과음을 켜거나 끕니다.">소리 켜짐</button><button id="full" type="button" data-help="창을 화면 가득 키웁니다. 이때는 Ctrl+W를 눌러도 탭이 닫히지 않습니다.">전체 화면</button><button id="quit" type="button" data-help="경주를 그만두고 게임 목록으로 돌아갑니다.">나가기</button></div>
+        <div class="tools"><button id="help" type="button" data-help="조작 방법과 규칙을 봅니다.">조작법</button><button id="sound" type="button" aria-pressed="true" data-help="효과음을 켜거나 끕니다.">소리 켜짐</button><button id="effects" type="button" aria-pressed="true" data-help="빛 번짐·그림자를 켜거나 끕니다. 화면이 끊기면 낮춰 주세요.">효과 높음</button><button id="full" type="button" data-help="창을 화면 가득 키웁니다. 이때는 Ctrl+W를 눌러도 탭이 닫히지 않습니다.">전체 화면</button><button id="quit" type="button" data-help="경주를 그만두고 게임 목록으로 돌아갑니다.">나가기</button></div>
       </section>
       <p id="action-help" class="hidden"></p>
     </main>
@@ -86,6 +87,8 @@
       <li><b>부스터 충전</b> 드리프트로 게이지를 가득 채우면 부스터를 하나 얻습니다.</li>
       <li><b>순간 부스터</b> 드리프트가 끝난 직후 ↑를 다시 누르면 잠깐 빨라집니다. 폰은 자동입니다.</li>
       <li><b>출발 부스터</b> 출발 1~2초 전, "2"가 떠 있을 때 ↑를 눌러 출발할 때까지 누르고 있으세요. 폰은 드리프트 버튼입니다.</li>
+      <li><b>스피드전</b> 아이템 상자 없이 달립니다. 드리프트로 게이지를 채워 부스터를 얻어 겨룹니다.</li>
+      <li><b>마지막 바퀴</b> 알림과 함께 빠른 음악이 나옵니다.</li>
       <li><b>길</b> 화살표 발판을 밟으면 잠깐 빨라지고, 도로 밖에서는 느려집니다. 카트끼리는 부딪히면 서로 밀려납니다.</li>
       <li><b>공격 경고</b> 미사일이나 물폭탄이 오면 화면이 붉어지고 소리가 납니다. 방패로 막거나 바닥의 동그라미를 피하세요.</li>
     </ul>
@@ -95,7 +98,7 @@
   <div id="start-confirm" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="start-confirm-title"><div class="modal-card"><small>게임 시작</small><h2 id="start-confirm-title"></h2><p id="start-confirm-ready"></p><p id="start-confirm-waiting"></p><div><button id="start-cancel" class="secondary" data-help="시작하지 않고 돌아갑니다.">취소</button><button id="start-go" data-help="준비한 참가자들과 경주를 시작합니다.">시작하기</button></div></div></div>
   <div id="error" role="alert"></div>
   <script src="game-socket.js?v=3"></script><script src="join-next.js?v=1"></script>
-  <script type="module" src="kart.js?v=5"></script>
+  <script type="module" src="kart.js?v=6"></script>
   <script src="mobile.js?v=4"></script>
   <script src="cover.js?v=15"></script>
 </body>

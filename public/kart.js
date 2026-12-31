@@ -2,15 +2,21 @@
  * 카트 레이싱 화면. 내 카트의 운전(속도·드리프트·벽, 계산은 kart-drive.js)은 바로 여기서 해서 서버에 위치를 보내고,
  * 순위·바퀴·아이템·맞음·다른 카트는 서버(web/kart-room.js)가 보내 주는 대로 그린다.
  *
+ * 하늘·빛·큰 구조물은 kart-scenery.js, 무늬·입자는 kart-fx.js, 빛 번짐·색 보정은 kart-post.js.
+ *
  * 받는 것: kartState(방 상태, 바뀔 때만) · kartTick(움직임, 1초에 10번)
  * 방향 각도 a는 (sin a, cos a)가 앞이다. 왼쪽으로 돌면 a가 커진다.
  */
 import * as THREE from './three.module.min.js';
+import * as FX from './kart-fx.js?v=1';
+import { makePost } from './kart-post.js?v=1';
+import * as SCENERY from './kart-scenery.js?v=1';
 import { BOOST_TOP, ITEM_BOOST, START_BOOST, clamp, turnTo, startWindow, createDriver, makeSegments, locate, boost, useSnap, drive, collide, shove } from './kart-drive.js?v=2';
 
 const NAME_KEY = 'game-portal-nickname';
 const TOKEN_KEY = 'kart-game-token';
 const SOUND_KEY = 'kart-sound';
+const EFFECTS_KEY = 'kart-effects';
 const nickname = sessionStorage.getItem(NAME_KEY);
 if (!nickname) location.href = '/';
 
@@ -114,6 +120,7 @@ function beep(from, to, seconds, type = 'square', volume = 0.06) {
 }
 const SFX = {
   count: () => beep(440, 440, 0.18), go: () => beep(880, 880, 0.5),
+  lastLap: () => { [784, 784, 784, 1047, 988, 1175].forEach((f, i) => setTimeout(() => beep(f, f, i < 3 ? 0.09 : 0.24, 'square', 0.07), [0, 110, 220, 340, 560, 720][i])); },
   pick: () => beep(600, 1300, 0.18, 'triangle', 0.1), boost: () => beep(180, 900, 0.5, 'sawtooth', 0.05),
   hit: () => beep(500, 70, 0.6, 'sawtooth', 0.09), use: () => beep(700, 300, 0.2, 'triangle', 0.1),
   bump: () => beep(190, 60, 0.16, 'square', 0.09), alarm: () => beep(1150, 850, 0.09, 'square', 0.06), rev: () => beep(90, 260, 0.45, 'sawtooth', 0.06),
@@ -138,32 +145,72 @@ function engineSound(speed, on) {
   engine.gain.gain.setTargetAtTime(0.025, ctx.currentTime, 0.1);
 }
 
+/** 마지막 바퀴에만 나오는 빠른 반복 음악. 조금 앞의 음표까지만 잡아 두어, 멈추면 곧 조용해진다. */
+const LEAD = [440, 523, 659, 523, 587, 659, 784, 659, 440, 523, 659, 880, 784, 659, 587, 523];
+const BASS = [110, 110, 131, 110, 147, 147, 131, 98];
+let noteAt = 0;
+let noteNo = 0;
+function note(ctx, when, freq, seconds, type, volume) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(volume, when);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + seconds);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(when);
+  osc.stop(when + seconds);
+}
+function music(on) {
+  const ctx = on && !covered() ? audioReady() : null;
+  if (!ctx) { noteAt = 0; noteNo = 0; return; }
+  const step = 60 / 172 / 2;
+  if (noteAt < ctx.currentTime) noteAt = ctx.currentTime + 0.05;
+  for (; noteAt < ctx.currentTime + 0.2; noteAt += step, noteNo += 1) {
+    note(ctx, noteAt, LEAD[noteNo % LEAD.length], step * 0.8, 'square', 0.018);
+    if (noteNo % 2 === 0) note(ctx, noteAt, BASS[(noteNo / 2) % BASS.length], step * 1.7, 'triangle', 0.07);
+  }
+}
+
 // ───────────────────────────── 3D 세상 ─────────────────────────────
 
 let renderer = null;
-try { renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true }); } catch { renderer = null; }
+try { renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: false }); } catch { renderer = null; } // 계단 현상은 post가 줄인다
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 1500);
 scene.add(camera);
-const hemi = new THREE.HemisphereLight(0xffffff, 0x9fb88a, 2.3);
-const sun = new THREE.DirectionalLight(0xfff6e0, 2.1);
-sun.position.set(60, 120, 40);
-scene.add(hemi, sun);
+const post = renderer ? makePost(renderer) : null;
+const SUN = new THREE.Vector3(0, 1, 0); // 해가 있는 쪽(트랙의 시간대마다 다르다)
+const hemi = new THREE.HemisphereLight(0xffffff, 0x9fb88a, 2);
+const sun = new THREE.DirectionalLight(0xfff6e0, 2);
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 40, far: 200 });
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.06;
+const lamp = new THREE.PointLight(0xfff2e0, 0, 14, 1.4); // 어두운 트랙에서 내 카트를 비춘다
+scene.add(hemi, sun, sun.target, lamp);
+if (renderer) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; }
+const smoke = new FX.Particles(1200, false);
+const glow = new FX.Particles(1200, true);
+scene.add(smoke.points, glow.points);
+const asphalt = renderer ? FX.asphaltMap() : null;
+const sand = renderer ? FX.sandMap() : null;
+const grass = renderer ? FX.grassMap() : null;
 
-// light: [하늘빛, 햇빛] 세기. sea: 길에서 from보다 먼 땅은 이 색의 물(용암)이 되어 y 높이로 평평하다.
+// 땅·길·벽의 색. 하늘과 빛은 kart-scenery.js의 MOODS. sea: 길에서 from보다 먼 땅은 이 색의 물(용암)이 되어 y 높이로 평평하다.
 const THEMES = {
-  meadow: { sky: [0x2f9bf2, 0xc9f0ff], far: 0x86cfa0, ground: 0x7fd34e, ground2: 0x74ca45, side: 0xa6e36a, road: 0x6b7384, road2: 0x656d7e, wall: [0xffffff, 0xff4a3d], hills: 5 },
-  desert: { sky: [0x3fb0ea, 0xffe9bd], far: 0xe3b27c, ground: 0xe9b968, ground2: 0xe3b05d, side: 0xf3cd8a, road: 0x9c7f6b, road2: 0x957863, wall: [0xfff4da, 0xf07a2b], hills: 6 },
-  snow: { sky: [0x4a8fe6, 0xe6f4ff], far: 0xb9d3ee, ground: 0xe3edf7, ground2: 0xd8e5f2, side: 0xbfd6ec, road: 0x7486a3, road2: 0x6d7f9c, wall: [0xffffff, 0x2f86f7], hills: 7 },
-  beach: { sky: [0x1b98ee, 0xd8f7ff], far: 0x79c7b5, ground: 0xf7e0a6, ground2: 0xf1d897, side: 0xfcefc8, road: 0x7c8494, road2: 0x757d8d, wall: [0xffffff, 0x12b3c7], hills: 3, sea: { colors: [0x2bb8e6, 0x3cc6ef], from: 44, y: -4 } },
-  city: { sky: [0x0b0e36, 0x6a3aa8], far: 0x2b2566, ground: 0x34386a, ground2: 0x2f3361, side: 0x4a4f8c, road: 0x474b69, road2: 0x424662, wall: [0x2be4ff, 0xff4fb0], hills: 0, light: [2, 1.2], cloud: 0x4b3a86 },
-  volcano: { sky: [0x3b1526, 0xff9a5c], far: 0x6b3432, ground: 0x5b484a, ground2: 0x534143, side: 0x8a6c64, road: 0x625862, road2: 0x5b515b, wall: [0xffe2b0, 0xe4431d], hills: 7, light: [2, 1.9], sea: { colors: [0xff6a14, 0xff8a1f], from: 40, y: -5 }, cloud: 0x7a4a4c },
+  meadow: { ground: 0x66c236, ground2: 0xa8e14c, side: 0xa9dc5a, road: 0x737b8c, wall: [0xf2f0ea, 0xd8392e], hills: 5 },
+  desert: { ground: 0xe9b968, ground2: 0xd99c52, side: 0xf3cd8a, road: 0x9c7f6b, wall: [0xfff4da, 0xf07a2b], hills: 6 },
+  snow: { ground: 0xe8f0fa, ground2: 0xc9d9ee, side: 0xbfd6ec, road: 0x7486a3, wall: [0xffffff, 0x2f86f7], hills: 7 },
+  beach: { ground: 0xf0cf84, ground2: 0xdfb768, side: 0xf6dfa4, road: 0x7c8494, wall: [0xffffff, 0x12b3c7], hills: 3, sea: { colors: [0x0f86c4, 0x2cc0e6], from: 44, y: -4, glow: 1 } },
+  city: { ground: 0x34386a, ground2: 0x2a2e58, side: 0x4a4f8c, road: 0x474b69, wall: [0x2be4ff, 0xff4fb0], hills: 0 },
+  volcano: { ground: 0x5b484a, ground2: 0x453436, side: 0x8a6c64, road: 0x625862, wall: [0xffe2b0, 0xe4431d], hills: 7, sea: { colors: [0xff4a08, 0xffa022], from: 40, y: -5, glow: 2.2 } },
 };
 let hills = 0;
 const heightAt = (x, z) => hills * (Math.sin(x * 0.021 + 1) * Math.cos(z * 0.018) + 0.35 * Math.sin((x + z) * 0.031));
 
 const lambert = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
-const glossy = (color) => new THREE.MeshPhongMaterial({ color, shininess: 90, specular: 0x666666 });
+const glossy = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.2 });
 function mesh(geometry, material, x = 0, y = 0, z = 0) {
   const m = new THREE.Mesh(geometry, material);
   m.position.set(x, y, z);
@@ -203,7 +250,12 @@ function ribbon(points, normals, across, color) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const uv = [];
+  for (let v = 0; v < position.length; v += 3) uv.push(position[v] / 7, position[v + 2] / 7);
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const strip = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: asphalt.clone() }));
+  strip.receiveShadow = true;
+  return strip;
 }
 
 /** 정해진 순서의 무작위 수(같은 트랙은 모두에게 같은 풍경). */
@@ -222,6 +274,8 @@ function scatter(group, parts, spots) {
       many.setMatrixAt(i, matrix);
     });
     many.frustumCulled = false;
+    many.castShadow = spots[0].room !== undefined; // 먼 산·구름에는 그림자를 만들지 않는다
+    many.receiveShadow = true;
     group.add(many);
   }
 }
@@ -260,17 +314,30 @@ function groundPatch(x, z, a, w, l, material, up) {
   return new THREE.Mesh(geometry, material);
 }
 
-// 하늘: 카메라를 따라다니는 큰 공. 위는 진하고 지평선은 밝다.
-const sky = mesh(new THREE.SphereGeometry(1200, 24, 16), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
-sky.frustumCulled = false;
-sky.renderOrder = -1;
+// 하늘: 카메라를 따라다니는 큰 공. 구름·해·별·오로라를 셰이더가 그린다.
+const sky = FX.makeSky(SUN);
 scene.add(sky);
-function paintSky([high, low]) {
-  const p = sky.geometry.attributes.position;
-  const colors = new Float32Array(p.count * 3);
-  const [a, b] = [new THREE.Color(low), new THREE.Color(high)];
-  for (let i = 0; i < p.count; i += 1) a.clone().lerp(b, clamp(p.getY(i) / 1200 * 2.2, 0, 1)).toArray(colors, i * 3);
-  sky.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+/** 트랙의 시간대: 하늘·빛·안개·화면 색을 한꺼번에 바꾼다. */
+function applyMood(mood) {
+  const u = sky.material.uniforms;
+  u.high.value.setHex(mood.sky[0]);
+  u.low.value.setHex(mood.sky[1]);
+  u.cloudDark.value.setHex(mood.cloud[0]);
+  u.cloudLit.value.setHex(mood.cloud[1]);
+  u.sunColor.value.setHex(mood.glow);
+  u.night.value = mood.night || 0;
+  u.aurora.value = mood.aurora || 0;
+  SUN.fromArray(mood.sun).normalize();
+  sun.color.setHex(mood.sunColor);
+  sun.intensity = mood.sunPower;
+  hemi.color.setHex(mood.hemi[0]);
+  hemi.groundColor.setHex(mood.hemi[1]);
+  hemi.intensity = mood.hemi[2];
+  lamp.intensity = mood.lamp || 0;
+  lamp.visible = !!mood.lamp; // 꺼진 빛도 화소마다 계산하지 않게 뺀다
+  scene.fog = new THREE.Fog(mood.fog[0], mood.fog[1], mood.fog[2]);
+  if (post) post.grade(mood);
 }
 
 function buildWorld() {
@@ -285,13 +352,11 @@ function buildWorld() {
     });
   }
   const theme = THEMES[state.trackId] || THEMES.meadow;
+  const mood = SCENERY.MOODS[state.trackId] || SCENERY.MOODS.meadow;
   const { points, half, shoulder } = state.track;
   const limit = half + shoulder;
   hills = theme.hills;
-  paintSky(theme.sky);
-  scene.fog = new THREE.Fog(theme.sky[1], 160, 620);
-  hemi.groundColor.setHex(theme.ground);
-  [hemi.intensity, sun.intensity] = theme.light || [2.3, 2.1];
+  applyMood(mood);
   const group = new THREE.Group();
   const n = points.length;
   const segments = makeSegments(points);
@@ -314,7 +379,9 @@ function buildWorld() {
   const spots = land.attributes.position;
   const tint = new Float32Array(spots.count * 3);
   const [one, two] = [new THREE.Color(theme.ground), new THREE.Color(theme.ground2)];
-  const [seaOne, seaTwo] = (theme.sea ? theme.sea.colors : [0, 0]).map((color) => new THREE.Color(color));
+  const [seaOne, seaTwo] = (theme.sea ? theme.sea.colors : [0, 0]).map((color) => new THREE.Color(color).multiplyScalar(theme.sea ? theme.sea.glow : 1));
+  const meadow = state.trackId === 'meadow';
+  const dry = new THREE.Color(0xd4d45e);
   for (let i = 0; i < spots.count; i += 1) {
     const x = spots.getX(i);
     const z = spots.getZ(i);
@@ -323,12 +390,22 @@ function buildWorld() {
     spots.setY(i, heightAt(x, z) - (near < limit - 5 ? 2 : 0));
     const wet = theme.sea && near > limit + theme.sea.from;
     if (wet) spots.setY(i, theme.sea.y);
-    const c = (Math.floor(x / 16) + Math.floor(z / 16)) % 2 ? (wet ? seaOne : one) : (wet ? seaTwo : two);
+    // 노이즈로 만든 얼룩(체크 무늬 대신)
+    const big = FX.fbm(x * 0.025, z * 0.025, 4);
+    const fine = FX.fbm(x * 0.13 + 7, z * 0.13, 3);
+    const blend = clamp((big - 0.32) * 2.4, 0, 1);
+    const c = wet ? seaOne.clone().lerp(seaTwo, blend) : one.clone().lerp(two, blend).multiplyScalar(0.86 + fine * 0.3);
+    if (meadow && !wet) c.lerp(dry, clamp((fine - 0.56) * 3, 0, 0.75));
     c.toArray(tint, i * 3);
   }
   land.setAttribute('color', new THREE.BufferAttribute(tint, 3));
   land.computeVertexNormals();
-  group.add(new THREE.Mesh(land, new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 12 })));
+  const landUv = new Float32Array(spots.count * 2);
+  for (let i = 0; i < spots.count; i += 1) landUv.set([spots.getX(i) / 6, spots.getZ(i) / 6], i * 2);
+  land.setAttribute('uv', new THREE.BufferAttribute(landUv, 2));
+  const ground = new THREE.Mesh(land, new THREE.MeshLambertMaterial({ vertexColors: true, map: (meadow ? grass : sand).clone(), polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 12 }));
+  ground.receiveShadow = true;
+  group.add(ground);
 
   // 길은 갓길·줄무늬·도로·점선을 한 장으로 그린다. 여러 장을 겹치면 멀리서 서로 파고들어 깨져 보인다.
   const across = [-limit, -(half + 2.5), -(half + 0.9), -half, -half + 0.35, -half + 0.6, -3.4, -0.17, 0.17, 3.4, half - 0.6, half - 0.35, half, half + 0.9, half + 2.5, limit];
@@ -337,7 +414,8 @@ function buildWorld() {
     if (k === 2 || k === 12) return i % 2 ? 0xffffff : theme.wall[1];
     if (k === 4 || k === 10) return 0xffffff;
     if (k === 7) return i % 4 < 2 ? 0xffffff : theme.road;
-    return Math.floor(i / 2) % 2 ? theme.road : theme.road2;
+    const lane = k === 6 || k === 8 ? 0.85 : 1;
+    return new THREE.Color(theme.road).multiplyScalar(lane * (0.93 + FX.fbm(i * 0.11, k * 0.7, 3) * 0.16)).getHex();
   }));
   // 벽: 두툼한 색 블록
   for (const side of [-1, 1]) {
@@ -348,7 +426,9 @@ function buildWorld() {
   const first = segments[0];
   const facing = Math.atan2(first.dx, first.dz);
   const checker = canvasTexture(448, 128, (g) => { for (let i = 0; i < 14; i += 1) for (let k = 0; k < 4; k += 1) { g.fillStyle = (i + k) % 2 ? '#14161f' : '#ffffff'; g.fillRect(i * 32, k * 32, 32, 32); } });
-  group.add(groundPatch(first.x, first.z, facing, half * 2, 4, decal(checker), 0.17));
+  const line = decal(checker);
+  line.color.setScalar(mood.dim);
+  group.add(groundPatch(first.x, first.z, facing, half * 2, 4, line, 0.17));
   const start = new THREE.Group();
   const stand = limit + 2.4; // 기둥은 벽 바깥에 세운다. 카트가 뚫고 지나가거나 카메라를 가리지 않게.
   for (const side of [-1, 1]) {
@@ -371,7 +451,7 @@ function buildWorld() {
   board.scale.set(stand * 2 - 1, 3.4, 0.7);
   start.add(board);
   for (const back of [0, Math.PI]) {
-    const face = mesh(new THREE.PlaneGeometry(stand * 2 - 1.2, 3.2), new THREE.MeshBasicMaterial({ map: signTexture }), 0, 8, back ? -0.42 : 0.42);
+    const face = mesh(new THREE.PlaneGeometry(stand * 2 - 1.2, 3.2), new THREE.MeshBasicMaterial({ map: signTexture, color: new THREE.Color().setScalar(mood.dim) }), 0, 8, back ? -0.42 : 0.42);
     face.rotation.y = back;
     start.add(face);
   }
@@ -395,12 +475,14 @@ function buildWorld() {
     const out = Math.sign(bend) * (limit + 1.6); // 왼쪽으로 굽으면(각도가 커지면) 바깥은 오른쪽
     const x = at.x + normals[(i + 3) % n][0] * out;
     const z = at.z + normals[(i + 3) % n][1] * out;
-    const sign = mesh(new THREE.PlaneGeometry(4.6, 2.3), new THREE.MeshBasicMaterial({ map: bend > 0 ? toLeft : toRight, side: THREE.DoubleSide }), x, heightAt(x, z) + 2.5, z);
+    const sign = mesh(new THREE.PlaneGeometry(4.6, 2.3), new THREE.MeshBasicMaterial({ map: bend > 0 ? toLeft : toRight, color: new THREE.Color().setScalar(mood.dim), side: THREE.DoubleSide }), x, heightAt(x, z) + 2.5, z);
     sign.rotation.y = Math.atan2(seg.x - x, seg.z - z);
     group.add(sign);
   });
 
-  decorate(group, box, points, limit);
+  // 큰 구조물을 먼저 놓고, 작은 풍경은 그 자리를 비워 둔다.
+  const pieces = SCENERY.build({ id: state.trackId, group, points, limit, heightAt, random: seeded(4242 + points.length), sea: theme.sea });
+  decorate(group, box, points, limit, pieces.reserved);
 
   const boxes = state.track.boxes.map(([x, z]) => {
     const cube = mesh(GEO.box, boxMaterial, x, heightAt(x, z) + 1.35, z);
@@ -410,18 +492,17 @@ function buildWorld() {
   });
 
   scene.add(group);
-  world = { id: state.trackId, group, segments, length: total, half, limit, pads: state.track.pads, padRadius: state.track.padRadius, boxes, center: [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2], size: Math.max(w, d) - 400 };
+  world = { id: state.trackId, mood, spin: pieces.spin, group, segments, length: total, half, limit, pads: state.track.pads, padRadius: state.track.padRadius, boxes, center: [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2], size: Math.max(w, d) - 400 };
   drawMapBase();
 }
 
 /** 벽 바깥의 풍경. 같은 트랙은 모두에게 같은 풍경이다. */
-function decorate(group, box, points, limit) {
-  const theme = THEMES[state.trackId];
+function decorate(group, box, points, limit, reserved) {
   const random = seeded(state.trackId.length * 7919 + points.length);
   const w = box.x1 - box.x0;
   const d = box.z1 - box.z0;
   /** 길에서 from~to만큼 떨어진 자리 count곳. taken과도 겹치지 않는다. */
-  const taken = [];
+  const taken = [...reserved];
   const place = (count, from, to, size, room) => {
     const found = [];
     for (let tries = 0; tries < count * 40 && found.length < count; tries += 1) {
@@ -441,7 +522,9 @@ function decorate(group, box, points, limit) {
   if (state.trackId === 'meadow') {
     for (const [wall, top] of [[0xfff3d6, 0xff5a4a], [0xffe0ec, 0x3f8ff5], [0xe3f6ff, 0xffa62b]]) many(house(wall, top), place(7, 9, 40, [1, 1.5], 7));
     many([[tube, lambert(0xfff2dc), 0.9, 3, 0.9, 0, 1.5, 0], [ball, lambert(0xff4a5f), 3, 1.7, 3, 0, 3.2, 0], [ball, lambert(0xffffff), 0.7, 0.4, 0.7, 1.2, 4.6, 0.8], [ball, lambert(0xffffff), 0.6, 0.4, 0.6, -1.4, 4.4, 0.6], [ball, lambert(0xffffff), 0.6, 0.4, 0.6, 0.1, 4.55, -1.4]], place(26, 4, 30, [0.8, 1.7], 4));
-    many([[tube, lambert(0x9a6236), 0.45, 3, 0.45, 0, 1.5, 0], [ball, lambert(0x3fb04e), 2.5, 2.3, 2.5, 0, 4.4, 0], [ball, lambert(0x5cc85d), 1.8, 1.7, 1.8, 0.4, 6.1, 0.2]], place(150, 4, 170, [0.9, 1.7], 3));
+    const crown = FX.canopy();
+    const leaf = (color) => lambert(color, { vertexColors: true });
+    many([[tube, lambert(0x7d5030), 0.45, 3.4, 0.45, 0, 1.7, 0], [crown, leaf(0x3f9a3a), 2.8, 2.5, 2.8, 0, 4.4, 0], [crown, leaf(0x5bb844), 2, 1.9, 2, 0.7, 6, 0.3], [crown, leaf(0x4aa83e), 1.7, 1.5, 1.7, -1.3, 4.9, -0.5]], place(150, 4, 170, [0.9, 1.7], 3));
     for (const color of [0xffffff, 0xffd21e, 0xff8fc0]) many([[ball, lambert(color), 0.45, 0.3, 0.45, 0, 0.7, 0], [tube, lambert(0x4aa53f), 0.08, 0.7, 0.08, 0, 0.35, 0]], place(70, 2, 26, [0.9, 1.4], 0.5));
   } else if (state.trackId === 'desert') {
     many([[roof, lambert(0xefc06b), 22, 26, 22, 0, 12, 0]], place(4, 45, 150, [0.9, 1.7], 28));
@@ -457,18 +540,18 @@ function decorate(group, box, points, limit) {
     many([[ball, lambert(0xc9b48c), 1.7, 1.1, 1.4, 0, 0.3, 0]], place(24, 4, 34, [0.7, 1.7], 3));
   } else if (state.trackId === 'city') {
     // 창문에 불이 켜진 빌딩(밤이라 빛을 받지 않는 재질로 그린다)
-    const windows = (wall, lit) => new THREE.MeshBasicMaterial({ map: canvasTexture(128, 256, (g) => {
+    const windows = (wall, lit) => new THREE.MeshBasicMaterial({ color: new THREE.Color().setScalar(1.35), map: canvasTexture(128, 256, (g) => {
       g.fillStyle = wall; g.fillRect(0, 0, 128, 256);
       for (let y = 0; y < 14; y += 1) for (let x = 0; x < 6; x += 1) { g.fillStyle = random() < 0.62 ? lit[Math.floor(random() * lit.length)] : '#1a1d42'; g.fillRect(8 + x * 20, 10 + y * 18, 12, 10); }
     }) });
-    const glow = (color) => new THREE.MeshBasicMaterial({ color });
-    for (const [wall, lit, neon, tall] of [['#2b2f63', ['#ffe28a', '#fff3c4'], 0xff4fb0, 20], ['#352a66', ['#8fe9ff', '#ffe28a'], 0x2be4ff, 30], ['#23305c', ['#ffc0e6', '#fff3c4'], 0xffd21e, 14]]) {
-      many([[box1, windows(wall, lit), 9, tall, 9, 0, tall / 2, 0], [box1, glow(neon), 9.4, 0.5, 9.4, 0, tall, 0], [box1, glow(neon), 0.5, tall * 0.5, 2, 4.8, tall * 0.55, 2.5]], place(30, 10, 130, [0.9, 1.5], 9));
+    const neon = (color) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(2.2) });
+    for (const [wall, lit, trim, tall] of [['#2b2f63', ['#ffe28a', '#fff3c4'], 0xff4fb0, 20], ['#352a66', ['#8fe9ff', '#ffe28a'], 0x2be4ff, 30], ['#23305c', ['#ffc0e6', '#fff3c4'], 0xffd21e, 14]]) {
+      many([[box1, windows(wall, lit), 9, tall, 9, 0, tall / 2, 0], [box1, neon(trim), 9.4, 0.5, 9.4, 0, tall, 0], [box1, neon(trim), 0.5, tall * 0.5, 2, 4.8, tall * 0.55, 2.5]], place(30, 10, 130, [0.9, 1.5], 9));
     }
-    for (const color of [0x2be4ff, 0xff4fb0]) many([[tube, lambert(0x8b90c9), 0.16, 6, 0.16, 0, 3, 0], [ball, glow(color), 0.6, 0.6, 0.6, 0, 6.2, 0]], place(45, 2.5, 7, [0.9, 1.1], 4));
+    for (const color of [0x2be4ff, 0xff4fb0]) many([[tube, lambert(0x8b90c9), 0.16, 6, 0.16, 0, 3, 0], [ball, neon(color), 0.6, 0.6, 0.6, 0, 6.2, 0]], place(45, 2.5, 7, [0.9, 1.1], 4));
     many([[tube, lambert(0x6a4a3a), 0.35, 2.4, 0.35, 0, 1.2, 0], [ball, lambert(0x3f9a86), 1.8, 1.8, 1.8, 0, 3.3, 0]], place(50, 3, 40, [0.8, 1.3], 3));
   } else if (state.trackId === 'volcano') {
-    const hot = new THREE.MeshBasicMaterial({ color: 0xff7a1a });
+    const hot = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a14).multiplyScalar(2.4) });
     many([[cone, lambert(0x4a3436), 24, 30, 24, 0, 13, 0], [cone, lambert(0x6b3a30), 9, 11.4, 9, 0, 22.6, 0], [ball, hot, 2.4, 1.6, 2.4, 0, 27.6, 0]], place(4, 34, 150, [0.9, 1.6], 28));
     many([[ball, lambert(0x3d3033), 2.6, 2.1, 2.2, 0, 0.6, 0], [ball, lambert(0x4d3d40), 1.6, 1.7, 1.6, 1.8, 0.6, 0.8]], place(70, 4, 36, [0.7, 2], 5));
     many([[ball, hot, 2.6, 0.18, 2.1, 0, 0.12, 0], [ball, lambert(0x3d3033), 3.1, 0.14, 2.6, 0, 0.08, 0]], place(26, 5, 34, [0.8, 1.6], 4));
@@ -481,14 +564,54 @@ function decorate(group, box, points, limit) {
     many([[tube, lambert(0x8a5a36), 0.45, 2, 0.45, 0, 1, 0], [cone, lambert(0x2f8f73), 2.9, 3.6, 2.9, 0, 3.2, 0], [cone, lambert(0x3aa583), 2.3, 3.2, 2.3, 0, 5, 0], [cone, lambert(0xffffff), 1.6, 2.8, 1.6, 0, 6.9, 0]], place(170, 4, 170, [0.8, 1.7], 3));
     many([[cone, lambert(0x9fe0ff, { emissive: 0x1a4a66 }), 0.9, 4, 0.9, 0, 2, 0], [cone, lambert(0xc8f0ff, { emissive: 0x1a4a66 }), 0.6, 2.6, 0.6, 1, 1.3, 0.4]], place(34, 3, 40, [0.8, 1.6], 3));
   }
-  // 먼 산과 구름(안개를 타지 않는 옅은 색). 구름은 불투명해야 공끼리 겹친 자국이 생기지 않는다.
+  // 먼 풍경: 노이즈로 솟은 산줄기. 네온 시티는 빌딩 숲.
   const [cx, cz] = [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2];
-  const ring = Array.from({ length: 34 }, (_, i) => { const a = (i + random() * 0.6) / 34 * Math.PI * 2; const r = Math.hypot(w, d) / 2 * (0.95 + random() * 0.3); return { x: cx + Math.sin(a) * r, z: cz + Math.cos(a) * r, size: 1 + random() * 0.9 }; });
-  const [shape, tall] = { snow: [cone, 80], volcano: [cone, 70], city: [box1, 90] }[state.trackId] || [ball, 30];
-  many([[shape, new THREE.MeshBasicMaterial({ color: theme.far, fog: false }), 55, tall, 55, 0, 0, 0]], ring);
-  const clouds = Array.from({ length: 26 }, () => { const a = random() * Math.PI * 2; const r = 180 + random() * 420; return { x: cx + Math.sin(a) * r, z: cz + Math.cos(a) * r, size: 7 + random() * 9 }; });
-  const cloud = new THREE.MeshBasicMaterial({ color: theme.cloud || 0xffffff, fog: false });
-  many([[ball, cloud, 1.5, 0.8, 1, 0, 11, 0], [ball, cloud, 1, 0.55, 0.8, 1.3, 10.8, 0.1], [ball, cloud, 0.9, 0.5, 0.8, -1.3, 10.8, 0]], clouds);
+  const mood = SCENERY.MOODS[state.trackId] || SCENERY.MOODS.meadow;
+  if (mood.hills) group.add(FX.mountains(cx, cz, Math.hypot(w, d) / 2, mood.hills, state.trackId === 'snow' ? 40 : 62));
+  else {
+    const ring = Array.from({ length: 34 }, (_, i) => { const a = (i + random() * 0.6) / 34 * Math.PI * 2; const r = Math.hypot(w, d) / 2 * (0.95 + random() * 0.3); return { x: cx + Math.sin(a) * r, z: cz + Math.cos(a) * r, size: 1 + random() * 0.9 }; });
+    many([[box1, new THREE.MeshBasicMaterial({ color: 0x1a1450, fog: false }), 38, 70, 38, 0, 20, 0]], ring);
+  }
+  if (state.trackId === 'meadow') tufts(group, points, limit);
+}
+
+/** 길가의 풀포기. "효과 낮음"에서는 숨긴다. */
+function tufts(group, points, limit) {
+  const blade = new THREE.BufferGeometry();
+  const tri = [];
+  for (let b = 0; b < 7; b += 1) {
+    const a = b * 0.9;
+    const r = 0.12 + (b % 3) * 0.1;
+    const [x, z] = [Math.cos(a) * r, Math.sin(a) * r];
+    tri.push(x - 0.05, 0, z, x + 0.05, 0, z, x * 2.1, 0.45 + (b % 4) * 0.12, z * 2.1);
+  }
+  blade.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
+  blade.setAttribute('normal', new THREE.Float32BufferAttribute(tri.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  const count = 7000;
+  const many = new THREE.InstancedMesh(blade, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), count);
+  const o = new THREE.Object3D();
+  const color = new THREE.Color();
+  const pale = new THREE.Color(0xd6ea66);
+  const random = seeded(99);
+  for (let i = 0; i < count; i += 1) {
+    const p = points[Math.floor(random() * points.length)];
+    const a = random() * Math.PI * 2;
+    const r = limit + 1.6 + random() * random() * 26;
+    const x = p[0] + Math.sin(a) * r;
+    const z = p[1] + Math.cos(a) * r;
+    const near = Math.sqrt(points.reduce((min, q) => Math.min(min, (q[0] - x) ** 2 + (q[1] - z) ** 2), Infinity));
+    o.position.set(x, heightAt(x, z), z);
+    o.rotation.y = random() * 7;
+    o.scale.setScalar(near < limit + 1.4 ? 0 : 0.55 + random() * 0.65);
+    o.updateMatrix();
+    many.setMatrixAt(i, o.matrix);
+    many.setColorAt(i, color.setHex(0x78cc3c).lerp(pale, random()));
+  }
+  many.frustumCulled = false;
+  many.receiveShadow = true;
+  many.name = 'tufts';
+  many.visible = effects;
+  group.add(many);
 }
 
 // ───────────────────────────── 카트 ─────────────────────────────
@@ -592,6 +715,8 @@ function makeKart(look, label) {
     const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false });
     own.push(material);
     for (const side of [-1, 1]) {
+      material.blending = THREE.AdditiveBlending;
+      material.opacity = 0.6;
       const flame = part(body, GEO.cone, material, [wide, long, wide], [side * 0.38, 0.72, -1.9 - long / 2]);
       flame.rotation.x = -Math.PI / 2;
       flame.visible = false;
@@ -613,8 +738,9 @@ function makeKart(look, label) {
   const shield = bubble(0x5af0a0, 0.2);
   const water = bubble(0x45b8ff, 0.42);
   const shadow = mesh(GEO.shadow, shadowMaterial, 0, 0.1, 0);
-  shadow.scale.set(1.5, 1, 2);
+  shadow.scale.set(1.3, 1, 1.75);
   root.add(body, shadow);
+  body.traverse((o) => { if (o.isMesh && !flames.includes(o)) { o.castShadow = true; o.receiveShadow = true; } });
   root.scale.setScalar(KART_SIZE);
   let tag = null;
   if (label) { tag = nameTag(label); root.add(tag); }
@@ -679,13 +805,9 @@ function dress(view, row, now, boosting, dt) {
     view.tag.scale.set(4 * k, 0.75 * k, 1);
   }
   const sliding = Math.abs(view.slip) > 0.2 && view.v > 9 && view.trap <= 0;
+  if (view.root.visible && camera.position.distanceTo(view.root.position) < 90) trail(view, boosting, sliding, dt);
   if (!sliding) { view.mark = null; return; }
   skid(view);
-  if (Math.random() < dt * 45) {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const a = view.a + view.slip;
-    puff(view.x - Math.sin(a) * 1.1 + Math.cos(a) * side * 0.8, heightAt(view.x, view.z) + 0.35, view.z - Math.cos(a) * 1.1 - Math.sin(a) * side * 0.8, 0xffffff, 0.3, 0.5);
-  }
 }
 
 // 바퀴 자국: 정해진 개수의 작은 네모를 돌려 쓴다
@@ -740,32 +862,57 @@ function stepStreaks(on, dt) {
   p.needsUpdate = true;
 }
 
-// 연기·불꽃 알갱이(정해진 개수를 돌려 쓴다)
-const puffs = Array.from({ length: 90 }, () => {
-  const m = new THREE.Mesh(GEO.sphere, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
-  m.visible = false;
-  scene.add(m);
-  return { mesh: m, life: 0, total: 1, vx: 0, vy: 0, vz: 0, size: 1 };
-});
-let nextPuff = 0;
+// 연기·불꽃 알갱이(kart-fx.js의 Particles. 종류마다 그리기 호출 1번)
 function puff(x, y, z, color, size, life, spread = 1) {
   if (reduced) return;
-  const p = puffs[nextPuff];
-  nextPuff = (nextPuff + 1) % puffs.length;
-  p.mesh.position.set(x, y, z);
-  p.mesh.material.color.setHex(color);
-  Object.assign(p, { life, total: life, size, vx: (Math.random() - 0.5) * 3 * spread, vz: (Math.random() - 0.5) * 3 * spread, vy: Math.random() * 2.5 * spread });
+  smoke.emit({ x, y, z, color, size: size * 2, life, alpha: 0.42, grow: 1, vx: (Math.random() - 0.5) * 3 * spread, vz: (Math.random() - 0.5) * 3 * spread, vy: Math.random() * 2 * spread });
+}
+/** 드리프트 연기·불꽃과 부스터 화염. */
+function trail(view, boosting, sliding, dt) {
+  if (reduced || !(boosting || sliding)) return;
+  const a = view.a + view.slip;
+  const y = heightAt(view.x, view.z);
+  const at = (back, side, up) => ({ x: view.x - Math.sin(a) * back + Math.cos(a) * side, z: view.z - Math.cos(a) * back - Math.sin(a) * side, y: y + up });
+  const flow = (speed, jitter) => ({ vx: Math.sin(a) * speed + (Math.random() - 0.5) * jitter, vz: Math.cos(a) * speed + (Math.random() - 0.5) * jitter });
+  const many = (rate) => Math.floor(rate * dt * (effects ? 1 : 0.4) + Math.random());
+  for (const side of [-1, 1]) {
+    if (sliding) {
+      for (let i = many(38); i > 0; i -= 1) smoke.emit({ ...at(0.85 + Math.random() * 0.5, side * 0.72, 0.25), ...flow(view.v * 0.35, 2), vy: 0.7 + Math.random(), color: Math.random() < 0.5 ? 0xf4f6fb : 0xcfd6e2, size: 0.55, grow: 3.2, alpha: 0.42, life: 0.55 + Math.random() * 0.4, drag: 1.6 });
+      for (let i = many(70); i > 0; i -= 1) glow.emit({ ...at(0.8, side * 0.78, 0.2), ...flow(view.v * 0.55, 7), vy: 1.5 + Math.random() * 3.5, gravity: 14, color: Math.random() < 0.6 ? 0xff9a1f : 0xffe27a, size: 0.14 + Math.random() * 0.16, life: 0.22 + Math.random() * 0.2 });
+    }
+    if (boosting) {
+      for (let i = many(90); i > 0; i -= 1) {
+        const hot = Math.random();
+        glow.emit({ ...at(1.35 + Math.random() * 0.4, side * 0.26, 0.6), ...flow(view.v * 0.75 - 3, 1.2), vy: (Math.random() - 0.3) * 0.8, color: hot < 0.3 ? 0xcfeaff : hot < 0.7 ? 0x2f8cff : 0x5a3bff, size: 0.34 + Math.random() * 0.3, grow: -0.4, alpha: 0.8, life: 0.1 + Math.random() * 0.14 });
+      }
+      if (Math.random() < dt * 30) glow.emit({ ...at(1.6, side * 0.3, 0.6), ...flow(view.v * 0.3, 6), vy: Math.random() * 3, gravity: 6, color: 0x8fe0ff, size: 0.14, life: 0.45 });
+    }
+  }
+}
+// 트랙마다 떠다니는 것: [초당 개수, 만드는 법]
+const AMBIENT = {
+  petal: [14, () => ({ vx: 0.9, vy: -0.3, color: Math.random() < 0.5 ? 0xffc3d9 : 0xfff3b0, size: 0.14, alpha: 0.95 })],
+  dust: [10, () => ({ vx: 2.2, vy: 0.1, color: 0xf3cf94, size: 0.5, alpha: 0.3 })],
+  snow: [60, () => ({ vx: 0.5, vy: -1.6, color: 0xffffff, size: 0.13, alpha: 0.95 })],
+  ember: [22, () => ({ vx: 0.4, vy: 1.3, color: Math.random() < 0.5 ? 0xff7a1a : 0xffc24a, size: 0.13, alpha: 1, hot: true })],
+};
+let ambientDue = 0;
+function ambient(kind, dt) {
+  if (!kind || reduced || !effects) return;
+  const [rate, make] = AMBIENT[kind];
+  ambientDue += dt * rate;
+  while (ambientDue >= 1) {
+    ambientDue -= 1;
+    const { hot, ...what } = make();
+    const x = camera.position.x + (Math.random() - 0.5) * 50;
+    const z = camera.position.z + (Math.random() - 0.5) * 50;
+    (hot ? glow : smoke).emit({ x, z, y: heightAt(x, z) + 0.6 + Math.random() * 7, drag: 0, life: 3.5, ...what });
+  }
 }
 function stepPuffs(dt) {
-  for (const p of puffs) {
-    p.life -= dt;
-    p.mesh.visible = p.life > 0;
-    if (p.life <= 0) continue;
-    p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt;
-    const k = p.life / p.total;
-    p.mesh.material.opacity = k * 0.55 * clamp(p.mesh.position.distanceTo(camera.position) / 7 - 0.5, 0, 1); // 카메라 앞을 가리지 않게
-    p.mesh.scale.setScalar(p.size * (1.5 - k * 0.8));
-  }
+  ambient(world.mood.ambient, dt);
+  const scale = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+  for (const set of [smoke, glow]) { set.points.material.uniforms.scale.value = scale; set.step(dt); }
 }
 
 // ── 바나나·미사일 ──
@@ -853,7 +1000,7 @@ function step(dt) {
     if (what === 'boost') SFX.boost();
     if (what === 'snap' && touchOnly && useSnap(me)) SFX.boost(); // 폰은 자동
     if (what === 'wall') puff(me.x, heightAt(me.x, me.z) + 0.6, me.z, 0xffd27a, 0.22, 0.3, 2);
-    if (what === 'dust' && Math.random() < dt * 30) puff(me.x - Math.sin(me.a), heightAt(me.x, me.z) + 0.3, me.z - Math.cos(me.a), THEMES[world.id].ground2, 0.35, 0.45);
+    if (what === 'dust' && Math.random() < dt * 30) puff(me.x - Math.sin(me.a), heightAt(me.x, me.z) + 0.3, me.z - Math.cos(me.a), world.id === 'meadow' ? 0xa8926a : THEMES[world.id].ground2, 0.25, 0.4); // 풀밭에서는 흙먼지
   }
   // 게이지가 가득 차면 서버에 부스터를 달라고 한다(빈칸이 없으면 들고 있는다).
   if (me.gauge >= 1 && !me.auto && last.k[mineIndex][8].length < 2 && performance.now() - me.askedAt > 700) { me.askedAt = performance.now(); send('nitro'); }
@@ -1052,6 +1199,26 @@ function drawMapBase() {
 
 let countShown = '';
 let hudAt = 0;
+let finalLap = 0;       // 마지막 바퀴 연출을 보여 준 경주 번호
+let finalTimer = null;
+let rush = 0;           // 부스터 방사 흐림(0~1)
+
+/** 마지막 바퀴에 들어서면 한 번: 큰 글자·팡파르·색종이, 그 뒤로 빠른 음악. */
+function enterFinalLap() {
+  finalLap = state.raceNo;
+  SFX.lastLap();
+  $('final').classList.remove('hidden');
+  clearTimeout(finalTimer);
+  finalTimer = setTimeout(() => $('final').classList.add('hidden'), 2600);
+  const view = views[mineIndex];
+  if (!view || reduced) return;
+  for (let i = 0; i < 140; i += 1) {
+    const [ahead, side] = [4 + Math.random() * 14, (Math.random() - 0.5) * 12];
+    const [x, z] = [view.x + Math.sin(view.a) * ahead + Math.cos(view.a) * side, view.z + Math.cos(view.a) * ahead - Math.sin(view.a) * side];
+    glow.emit({ x, z, y: heightAt(x, z) + 4 + Math.random() * 4, vx: (Math.random() - 0.5) * 5, vz: (Math.random() - 0.5) * 5, vy: Math.random() * 4, gravity: 5, drag: 0.6,
+      color: [0xffd21e, 0xff4a7a, 0x38d6ff, 0x7dff7a][i % 4], size: 0.22, life: 1.4 + Math.random() });
+  }
+}
 function renderHud(now) {
   const playing = state.phase === 'playing' && !!last;
   $('hud').classList.toggle('hidden', !playing);
@@ -1085,12 +1252,17 @@ function renderHud(now) {
     $('banner').textContent = text;
     $('banner').className = text ? '' : 'hidden';
   }
+  const onLast = playing && finalLap === state.raceNo;
+  $('stage').classList.toggle('final-lap', onLast);
+  if (!playing) $('final').classList.add('hidden');
   $('snap').classList.toggle('hidden', !(playing && me.on && me.snap > 0));
   if (!playing || now - hudAt < 50) return;
   hudAt = now;
 
   const focus = mineIndex >= 0 ? mineIndex : last.k.findIndex((row) => row[7] === 1);
   const row = last.k[focus];
+  // 내(구경이면 1위) 카트가 마지막 바퀴에 들어섰다
+  if (finalLap !== state.raceNo && state.laps > 1 && row[6] === state.laps - 1 && state.karts[focus].finished === null) enterFinalLap();
   setText('rank', String(row[7]));
   setText('lap', Math.min(state.laps, row[6] + 1) + ' / ' + state.laps);
   const finished = state.karts[focus].finished;
@@ -1155,26 +1327,36 @@ function moveCamera(dt, now) {
     // 드리프트하면 카트 머리 쪽으로 조금만 돌아, 미끄러지는 옆모습이 보인다.
     cameraYaw += turnTo(cameraYaw, view.a + view.slip * 0.3) * Math.min(1, dt * 7);
     const boosting = view.flames[0].visible;
-    const distance = (boosting ? 12.2 : 11) * (camera.aspect < 1 ? 1.2 : 1);
+    const distance = (boosting ? 10.4 : 9.2) * (camera.aspect < 1 ? 1.2 : 1);
     pullBack += (distance - pullBack) * Math.min(1, dt * 5);
     const x = view.x - Math.sin(cameraYaw) * pullBack;
     const z = view.z - Math.cos(cameraYaw) * pullBack;
     const y = heightAt(view.x, view.z);
-    eye.set(x, Math.max(y + 4.9, heightAt(x, z) + 2.4), z);
+    eye.set(x, Math.max(y + 3.9, heightAt(x, z) + 2.3), z);
     const tx = view.x + Math.sin(cameraYaw) * 9;
     const tz = view.z + Math.cos(cameraYaw) * 9;
-    look.set(tx, (y + heightAt(tx, tz)) / 2 + 1.2, tz);
+    look.set(tx, (y + heightAt(tx, tz)) / 2 + 1.45, tz);
     if (first) camera.position.copy(eye);
     camera.position.x = eye.x; camera.position.z = eye.z;
     camera.position.y += (eye.y - camera.position.y) * Math.min(1, dt * 8);
     camera.lookAt(look);
-    fov = boosting && !reduced ? 74 : 58 + clamp(view.v, 0, 30) * 0.15;
+    fov = boosting && !reduced ? 80 : 61 + clamp(view.v, 0, 30) * 0.25;
+    if (!reduced) {
+      camera.rotateZ(clamp(view.slip, -1, 1) * 0.06);
+      if (boosting) { camera.position.x += (Math.random() - 0.5) * 0.05; camera.position.y += (Math.random() - 0.5) * 0.05; }
+    }
   }
   // 세로로 긴 폰 화면에서는 옆이 좁아 보이므로 시야를 넓힌다.
   if (camera.aspect < 1) fov += 10;
   if (shift !== shifted) { shifted = shift; if (shift) camera.setViewOffset(1, 1, 0, shift, 1, 1); else camera.clearViewOffset(); }
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 5); camera.updateProjectionMatrix(); }
   sky.position.copy(camera.position);
+  sky.material.uniforms.time.value = now / 1000;
+  // 그림자는 내 카트 둘레에만 만든다. 대기 화면에서는 출발선.
+  const focus = view ? view.root.position : camera.position;
+  sun.target.position.copy(focus);
+  sun.position.copy(focus).addScaledVector(SUN, 110);
+  lamp.position.set(focus.x, focus.y + 3.2, focus.z);
 }
 
 let previous = 0;
@@ -1182,9 +1364,10 @@ function frame(now) {
   requestAnimationFrame(frame);
   const elapsed = Math.max(0, (now - previous) / 1000);
   previous = now;
-  if (!state || !world || covered()) { engineSound(0, false); return; }
+  if (!state || !world || covered()) { engineSound(0, false); music(false); return; }
   const dt = Math.min(0.1, elapsed);
   const go = running();
+  if (go) watchSpeed(elapsed);
 
   if (me.on && mineIndex >= 0 && views[mineIndex]) {
     if (go) {
@@ -1241,10 +1424,15 @@ function frame(now) {
     }
   }
   world.boxes.forEach((cube, i) => { cube.rotation.y = now / 700 + i; cube.rotation.x = 0.35; });
+  if (!reduced) for (const piece of world.spin) {
+    if (piece.turn) piece.object.rotation.z += piece.turn * dt;
+    else piece.object.position.y = piece.base + Math.sin(now / 900 + piece.phase) * piece.bob;
+  }
   stepPuffs(dt);
   stepStreaks(state.phase === 'playing' && me.on && me.boost > 0 && go, dt);
   engineSound(launch ? 14 : me.v, state.phase === 'playing' && me.on && !me.auto);
   renderHud(now);
+  music(finalLap === state.raceNo && go && me.on && !me.auto);
   moveCamera(dt, now);
 
   const canvas = renderer.domElement;
@@ -1257,7 +1445,9 @@ function frame(now) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }
-  renderer.render(scene, camera);
+  const flying = !reduced && state.phase === 'playing' && mineIndex >= 0 && views[mineIndex] && views[mineIndex].flames[0].visible;
+  rush += ((flying ? 1 : 0) - rush) * Math.min(1, dt * 6);
+  post.render(scene, camera, rush);
 }
 
 // ───────────────────────────── 방 화면 ─────────────────────────────
@@ -1301,7 +1491,9 @@ function render() {
   const started = playing && lastPhase !== 'playing';
   document.body.dataset.phase = state.phase;
   document.body.dataset.racing = playing && you.inGame ? '1' : '';
-  $('phase').textContent = PHASE[state.phase] || state.phase;
+  document.body.dataset.mode = state.speed ? 'speed' : 'item';
+  $('phase').textContent = (PHASE[state.phase] || state.phase) + (state.speed ? ' · 스피드전' : '');
+  document.querySelector('#pad .pad-item').textContent = state.speed ? '부스터' : '아이템';
   const chosen = state.tracks.find((t) => t.id === state.trackId);
   $('track-name').textContent = chosen.name;
   $('lobby').classList.toggle('hidden', playing);
@@ -1319,6 +1511,7 @@ function render() {
   const myLook = (state.players.find((p) => p.id === you.id) || {}).look;
   setHtml('looks', LOOKS.map((l, i) => '<button type="button" data-look="' + i + '" aria-label="' + l.name + '" title="' + l.name + '" aria-pressed="' + (i === myLook) + '">' + faceSvg(i) + '</button>').join(''));
   $('bots').checked = state.bots;
+  $('mode-speed').checked = state.speed;
   setHtml('players', state.players.map((p) => {
     const status = p.connected === false ? '끊김' : !playing ? (p.ready ? '준비' : '대기') : p.inGame ? '경주 중' : '구경';
     return '<div class="player" data-id="' + p.id + '" data-initial="' + escapeHtml(Array.from(p.nickname)[0] || '나') + '">' + faceSvg(p.look) + '<b>' + escapeHtml(p.nickname)
@@ -1333,7 +1526,7 @@ function render() {
     buildKarts();
     // 처음 들어왔거나 새 경주면 상태에 실려 온 움직임부터 그린다(다음 틱까지 빈 화면이 되지 않게).
     if (playing && state.now && (started || !last || last.n !== state.raceNo)) onTick(state.now);
-    if (state.phase !== 'playing') { last = null; mineIndex = -1; me.on = false; syncThings(); world.boxes.forEach((cube) => { cube.visible = true; }); }
+    if (state.phase !== 'playing') { last = null; mineIndex = -1; me.on = false; syncThings(); world.boxes.forEach((cube) => { cube.visible = !state.speed; }); }
   }
   if (started) { resultHidden = false; marks.count = 0; nextMark = 0; me.gauge = 0; bump = null; touched.clear(); ctrlWarned = false; clearKeys(); cameraYaw = null; if (document.activeElement) document.activeElement.blur(); }
   renderStartConfirm();
@@ -1433,6 +1626,40 @@ $('help').onclick = () => { $('rules').classList.remove('hidden'); $('rules-clos
 $('rules-close').onclick = () => $('rules').classList.add('hidden');
 $('item-guide').innerHTML = Object.values(ITEM).map((i) => '<div>' + i.icon + '<span><b>' + i.name + '</b> ' + i.help + '</span></div>').join('');
 $('bots').onchange = () => send('bots', { on: $('bots').checked });
+$('mode-speed').onchange = () => send('speed', { on: $('mode-speed').checked });
+
+// 효과 높음/낮음. 낮음은 빛 번짐·그림자·풀포기를 끈다. 폰은 낮음으로 시작한다.
+// 직접 고른 적이 없으면, 달리다가 3초 넘게 끊길 때 저절로 낮춘다(저장하지 않아 다음에는 다시 높음으로 시작한다).
+let effects = !touchOnly;
+let effectsChosen = false;
+let slowFor = 0;
+try { const saved = localStorage.getItem(EFFECTS_KEY); if (saved) { effects = saved === 'high'; effectsChosen = true; } } catch { /* 저장을 못 읽으면 기본값 */ }
+function watchSpeed(elapsed) {
+  if (!effects || effectsChosen || elapsed > 1) return; // 1초 넘게 빈 것은 탭을 떠나 있던 것이다
+  slowFor = Math.max(0, slowFor + (elapsed > 1 / 35 ? elapsed : -elapsed));
+  if (slowFor < 3) return;
+  effects = false;
+  showEffects();
+  banner('화면이 끊겨 효과를 낮췄습니다. "효과" 버튼으로 다시 켤 수 있습니다.', 4000);
+}
+function showEffects() {
+  $('effects').setAttribute('aria-pressed', String(effects));
+  $('effects').textContent = effects ? '효과 높음' : '효과 낮음';
+  if (!renderer) return;
+  sun.castShadow = effects;
+  shadowMaterial.opacity = effects ? 0.2 : 0.3;
+  post.quality(effects);
+  const blades = world && world.group.getObjectByName('tufts');
+  if (blades) blades.visible = effects;
+}
+$('effects').onclick = () => {
+  effects = !effects;
+  effectsChosen = true;
+  try { localStorage.setItem(EFFECTS_KEY, effects ? 'high' : 'low'); } catch { /* 저장 못 해도 이번 화면에서는 동작한다 */ }
+  $('effects').blur();
+  showEffects();
+};
+showEffects();
 function showSound() { $('sound').setAttribute('aria-pressed', String(soundOn)); $('sound').textContent = soundOn ? '소리 켜짐' : '소리 꺼짐'; }
 $('sound').onclick = () => {
   soundOn = !soundOn;

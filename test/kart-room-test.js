@@ -312,5 +312,26 @@ for (const id of Object.keys(TRACKS)) {
   check('모두 나가면 방이 처음으로 돌아간다', t.room.status().phase === 'lobby' && t.room.status().playerCount === 0);
 }
 
+// ── 스피드전 ──
+{
+  const t = setup(['가'], { bots: true });
+  check('스피드전을 켤 수 있고 상태에 실린다', t.room.setSpeed(t.ids[0], true) === null && t.state().speed === true);
+  t.go();
+  check('경주 중에는 방식을 바꿀 수 없다', !!t.room.setSpeed(t.ids[0], false) && t.state().speed === true);
+  const boxes = t.debug().track.boxes.length;
+  check('아이템 상자가 모두 빠진다', t.ticks[t.ticks.length - 1].gone.length === boxes);
+  let bot = 0;
+  let surged = false;
+  for (let i = 0; i < 300; i += 1) {
+    t.step(1, () => t.drive(t.ids[0], 30, 1.5));
+    for (const k of t.debug().karts) if (k.bot) { bot += k.items.length; surged = surged || (k.flags & 1) === 1; }
+  }
+  check('길을 달려도 아이템을 얻지 않는다', t.kart(t.ids[0]).items.length === 0 && bot === 0);
+  check('컴퓨터 카트는 가끔 부스터를 낸다', surged);
+  check('드리프트 게이지 부스터는 그대로 얻는다', t.room.nitro(t.ids[0]) === null && t.kart(t.ids[0]).items.join() === 'boost');
+  t.room.leave(t.ids[0]);
+  check('방이 비면 아이템전으로 돌아간다', t.room.join({ nickname: '나' }) && t.room.stateFor(t.debug().players[0].id).speed === false);
+}
+
 console.log(`\n결과: ${pass} 통과, ${fail} 실패`);
 process.exit(fail ? 1 : 0);

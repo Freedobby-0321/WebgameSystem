@@ -26,13 +26,17 @@ body[data-phase=playing] .lobby-note{display:none}
 #looks button[aria-pressed=true]{border-color:#ff7a1a;background:#ffe9b8}
 .bots{display:flex;align-items:center;gap:8px;min-height:36px;margin-top:6px;font-size:13px;cursor:pointer}
 .bots input{width:20px;height:20px;margin:0;accent-color:#1b74e8}
+.opts{display:flex;flex-wrap:wrap;column-gap:16px}
+.opts .bots{min-height:28px;margin-top:4px}
+/* 도구 버튼과 안내 문구가 겹치지 않는 너비가 안 되면 안내를 아래로 내린다 */
+@media(max-width:1400px) and (min-width:761px){.lobby-note{top:60px}}
 .lobby-go{display:flex;flex-direction:column;justify-content:center;gap:10px;width:190px;margin-left:auto}
 .lobby-go button{border:0;border-radius:16px;font-size:17px}
 #ready{min-height:46px;background:#1b74e8;color:#fff;box-shadow:0 4px 0 #0f4fa8}
 #start{min-height:62px;background:#ffd21e;color:#4a2a00;font-size:22px;box-shadow:0 5px 0 #c98a00}
 .lobby-go button:active:not(:disabled){transform:translateY(3px);box-shadow:none}
 @media(hover:hover){#ready:hover:not(:disabled){background:#2f86f7}#start:hover:not(:disabled){background:#ffe05c}#tracks button:hover:not(:disabled),#looks button:hover:not(:disabled){background:#fff6e0}}
-.tools{position:absolute;right:16px;top:14px;z-index:3;display:flex;gap:6px}
+.tools{position:absolute;right:16px;top:14px;z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .tools button{min-height:36px;padding:0 13px;border:0;border-radius:18px;background:#0d2350c7;color:#fff;font-size:12px}
 @media(hover:hover){.tools button:hover:not(:disabled){background:#1b74e8}}
 .tools #quit{display:none}
@@ -118,7 +122,16 @@ body[data-phase=playing]:not([data-racing="1"]) .hud-gauge,body[data-phase=playi
 #feed{position:absolute;right:18px;bottom:20px;color:#fff;font-size:13px;font-weight:700;pointer-events:none}
 #feed div{display:flex;align-items:center;justify-content:flex-end;gap:6px;width:max-content;max-width:300px;margin:5px 0 0 auto;padding:4px 12px;border-radius:14px;background:#0d2350c7}
 #feed svg{width:24px;height:24px}
-#count.hidden,#banner.hidden,#snap.hidden{display:none}
+#count.hidden,#banner.hidden,#snap.hidden,#final.hidden{display:none}
+/* 마지막 바퀴 */
+#final{position:absolute;right:0;left:0;top:27%;z-index:1;display:flex;flex-direction:column;align-items:center;color:#ffd21e;font-style:italic;pointer-events:none;animation:sweep 2.6s ease-out forwards}
+#final b{font-size:76px;line-height:1;-webkit-text-stroke:11px #0d2350;paint-order:stroke fill}
+#final span{margin-top:4px;color:#fff;font-size:26px;font-weight:700;-webkit-text-stroke:6px #d7261d;paint-order:stroke fill}
+@keyframes sweep{0%{opacity:0;transform:translateX(-60%) skewX(-18deg)}12%{opacity:1;transform:translateX(0) scale(1.12)}20%,82%{opacity:1;transform:none}100%{opacity:0;transform:translateX(55%) skewX(-18deg)}}
+#stage.final-lap .hud-right .plate:first-child{background:#d7261d;box-shadow:0 0 0 3px #ffd21e;animation:blink .6s ease-in-out infinite alternate}
+#stage.final-lap:before{content:"";position:absolute;inset:0;z-index:0;box-shadow:inset 0 0 60px 8px #ffb01e66;pointer-events:none;animation:blink .8s ease-in-out infinite alternate}
+@keyframes blink{from{opacity:1}to{opacity:.45}}
+body[data-mode=speed] #pad button.pad-swap{display:none}
 
 #pad{position:absolute;inset:auto 0 0;display:flex;justify-content:space-between;align-items:flex-end;padding:0 max(12px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));pointer-events:none;touch-action:none}
 .pad-side{position:relative;display:flex;align-items:flex-end;gap:10px;pointer-events:auto;touch-action:none}
@@ -162,9 +175,10 @@ body[data-phase=playing]:not([data-racing="1"]) .hud-gauge,body[data-phase=playi
   .hud-right{right:10px;top:10px}.plate{width:104px;height:25px;padding:0 8px}.plate b{font-size:13px}.plate.dim{height:22px}.plate.dim b{font-size:11px}.plate small{font-size:9px}
   #minimap{width:104px;height:104px}
   .hud-gauge{bottom:112px;left:92px;width:150px}.speed strong{font-size:38px}.speed{bottom:26px}
-  #count{font-size:110px}#banner{top:96px;font-size:14px}#alert{top:140px;font-size:15px}#alert svg{width:28px;height:28px}
+  #count{font-size:110px}#final b{font-size:48px}#final span{font-size:19px}#banner{top:96px;font-size:14px}#alert{top:140px;font-size:15px}#alert svg{width:28px;height:28px}
   #feed{right:10px;bottom:190px;font-size:11px}#feed div{max-width:200px}
   body[data-racing="1"] .tools{top:auto;bottom:240px;left:10px;flex-direction:column}
+  body[data-racing="1"] .tools #effects{display:none}
   .rules-card #item-guide{grid-template-columns:1fr}
 }
 /* 폰을 눕혔을 때 */
@@ -173,6 +187,7 @@ body[data-phase=playing]:not([data-racing="1"]) .hud-gauge,body[data-phase=playi
   #minimap{width:96px;height:96px}
   .hud-gauge{left:50%;bottom:6px;width:150px}.speed strong{font-size:36px}
   body[data-racing="1"] .tools{top:70px;bottom:auto}
+  body[data-racing="1"] .tools #effects{display:none}
   #feed{bottom:110px}
 }
 /* 눕힌 폰의 대기 화면: 낮은 화면에 다 들어가게 줄이고, 도구 버튼은 위에 한 줄로 둔다(준비 버튼을 덮지 않게) */
@@ -186,4 +201,4 @@ body[data-phase=playing]:not([data-racing="1"]) .hud-gauge,body[data-phase=playi
   body:not([data-phase=playing]) .lobby-go button{flex:1;min-height:36px}
   body:not([data-phase=playing]) .tools{top:6px;right:8px}
 }
-@media(prefers-reduced-motion:reduce){#count,.slot.full svg,#alert{animation:none}}
+@media(prefers-reduced-motion:reduce){#count,.slot.full svg,#alert,#final,#stage.final-lap:before,#stage.final-lap .hud-right .plate:first-child{animation:none}}
